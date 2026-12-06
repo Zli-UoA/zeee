@@ -34,6 +34,11 @@ jobs:
 
       - run: pnpm check
 
+      - run: pnpm lint:oracles
+
       - run: pnpm test
+
+      - name: Sample Oracle gaps
+        run: pnpm test:oracles:gaps --seed 9217 --sample 20 --contexts 2
 
       - run: pnpm build:celld

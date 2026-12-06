@@ -54,11 +54,13 @@ CELLD_ESBUILD="$PWD/node_modules/.bin/esbuild" celld dev dist
 
 ```sh
 pnpm check       # フォーマット / lint / 型チェック（vp check + tsc）
-pnpm test        # 単体テスト
+pnpm test        # 単体テストと Oracle テスト
 pnpm build:celld # 本番と同じ celld 向けビルド
 ```
 
 `pnpm spike` を使うと、celld を起動して共同編集・検索・履歴・再起動後の保持まで確認できる。celld が必要。
+
+Oracle テストの対象・再現手順・ギャップ検査は [Oracle テスト](docs/oracles.md) を参照。
 
 ## CI / CD
 
@@ -69,8 +71,10 @@ pnpm build:celld # 本番と同じ celld 向けビルド
 1. Node.js 24.11.0 / pnpm 12.16.1 をセットアップ
 2. `pnpm install --frozen-lockfile`
 3. `pnpm check`
-4. `pnpm test`
-5. `pnpm build:celld`
+4. `pnpm lint:oracles`
+5. `pnpm test`
+6. `pnpm test:oracles:gaps --seed 9217 --sample 20 --contexts 2`
+7. `pnpm build:celld`
 
 ### CD
 

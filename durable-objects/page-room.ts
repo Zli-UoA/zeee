@@ -31,7 +31,7 @@ export class PageRoomObject extends DurableObject<Env> {
   private lastActorId: string | null = null;
   private lastSnapshotAt = 0;
   private lastSearchAt = 0;
-  private alarmScheduled = false;
+  private scheduledAlarmAt: number | null = null;
   private importing = false;
   // Alarm materialization and imports both touch DO storage and D1. Serialize
   // them so a slow alarm cannot write the pre-import document back to D1.
@@ -220,12 +220,12 @@ export class PageRoomObject extends DurableObject<Env> {
     this.scheduleMaterializeAlarm();
   }
 
-  private scheduleMaterializeAlarm(): void {
-    if (this.alarmScheduled) return;
-    this.alarmScheduled = true;
-    void this.ctx.storage.setAlarm(Date.now() + MATERIALIZE_DEBOUNCE_MS).catch(() => {
-      // Allow a later write to retry scheduling instead of wedging the flag.
-      this.alarmScheduled = false;
+  private scheduleMaterializeAlarm(at = Date.now() + MATERIALIZE_DEBOUNCE_MS): void {
+    // An edit can need a body save before a pending search refresh.
+    if (this.scheduledAlarmAt !== null && this.scheduledAlarmAt <= at) return;
+    this.scheduledAlarmAt = at;
+    void this.ctx.storage.setAlarm(at).catch(() => {
+      if (this.scheduledAlarmAt === at) this.scheduledAlarmAt = null;
     });
   }
 
@@ -265,14 +265,20 @@ export class PageRoomObject extends DurableObject<Env> {
 
   private async runAlarm(): Promise<void> {
     await this.ready;
-    this.alarmScheduled = false;
+    this.scheduledAlarmAt = null;
     if (!this.pageId) return;
 
-    const markdown = this.text.toJSON();
     const now = Date.now();
-    const updateSearch = now - this.lastSearchAt >= SEARCH_INTERVAL_MS;
+    const nextSearchAt = this.lastSearchAt + SEARCH_INTERVAL_MS;
+    const updateSearch = now >= nextSearchAt;
+    const markdown = this.text.toJSON();
     await materializePage(this.env.DB, this.pageId, markdown, this.lastActorId, updateSearch);
-    if (updateSearch) this.lastSearchAt = now;
+    if (updateSearch) {
+      this.lastSearchAt = now;
+    } else {
+      // Refresh the search index even if no more edits arrive.
+      this.scheduleMaterializeAlarm(nextSearchAt);
+    }
 
     const latest = await latestRevision(this.env.DB, this.pageId);
     if (
