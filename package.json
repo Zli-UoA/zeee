@@ -13,7 +13,10 @@
     "spike": "pnpm build:celld && node scripts/spike-check.mjs",
     "backup:state": "node scripts/export-do-state.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vp test"
+    "test": "vp test",
+    "test:oracles": "vp test run tests/oracles",
+    "lint:oracles": "eslint --no-inline-config --config eslint.oracle.config.mjs tests/oracles src durable-objects routes pages celld",
+    "test:oracles:gaps": "oracle-gaps --package . --config vite.config.ts --source src/server/db.ts,src/client/persistence.ts,durable-objects/page-room.ts"
   },
   "dependencies": {
     "@cloudflare/kumo": "^2.16.0",
@@ -41,14 +44,20 @@
     "yjs": "^13.6.27"
   },
   "devDependencies": {
+    "@tanstack/eslint-plugin-oracles": "0.0.1",
+    "@tanstack/oracles": "0.0.1",
     "@types/node": "^24.19.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@typescript-eslint/parser": "8.74.0",
     "concurrently": "^10.0.6",
     "esbuild": "^0.28.2",
+    "eslint": "10.16.0",
     "fake-indexeddb": "^6.2.7",
+    "fast-check": "4.11.0",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:",
+    "vitest": "5.0.5",
     "ws": "^8.18.3"
   },
   "engines": {

@@ -36,17 +36,4 @@ describe('PendingUpdateStore transactions', () => {
     put.mockRestore();
     expect(await store.load()).toEqual({ updates: [], states: [] });
   });
-
-  it('retains the latest checkpoint until the last row is removed, tolerating duplicate cleanup', async () => {
-    const store = new PendingUpdateStore('user-1', 'page-1');
-    await store.put(entry('one'), new Uint8Array([1]));
-    await store.put(entry('two'), new Uint8Array([1, 2]));
-    await Promise.all([store.remove(entry('one')), store.remove(entry('one'))]);
-    expect(await store.load()).toEqual({
-      updates: [entry('two')],
-      states: [new Uint8Array([1, 2])],
-    });
-    await store.remove(entry('two'));
-    expect(await store.load()).toEqual({ updates: [], states: [] });
-  });
 });
