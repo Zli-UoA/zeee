@@ -9,3 +9,4 @@ dist/
 .env.local
 *.tsbuildinfo
 test-results/
+/.oracle-gaps-*/

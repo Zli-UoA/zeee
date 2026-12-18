@@ -95,12 +95,14 @@ describe('authenticated last editor in PageRoom', () => {
     );
     const restarted = new RoomClass(ctx, env);
     await restarted.alarm();
+    // The persisted search state survives hibernation, so this alarm only
+    // re-materializes the body/actor; rebuilding identical FTS rows is waste.
     expect(writes.materialize).toHaveBeenLastCalledWith(
       env.DB,
       'page-1',
       'Edited text',
       'authenticated-editor',
-      true,
+      false,
     );
   });
 

@@ -719,13 +719,19 @@ export async function materializePage(
   const title = page?.title ?? 'Untitled';
   const statements: D1PreparedStatement[] = [
     editorStatement(db, pageId, actorId, timestamp, markdown),
+    // Reindexing unchanged text must not move a page to the top of the recent list.
+    db
+      .prepare(
+        `UPDATE page SET updated_at = ? WHERE id = ?
+         AND NOT EXISTS (SELECT 1 FROM page_body WHERE page_id = ? AND markdown = ?)`,
+      )
+      .bind(timestamp, pageId, pageId, markdown),
     db
       .prepare(
         `INSERT INTO page_body (page_id, markdown, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(page_id) DO UPDATE SET markdown = excluded.markdown, updated_at = excluded.updated_at`,
       )
       .bind(pageId, markdown, timestamp),
-    db.prepare('UPDATE page SET updated_at = ? WHERE id = ?').bind(timestamp, pageId),
   ];
   if (updateSearch) {
     // Trigrams make a full reindex of a page expensive. The DO calls this
