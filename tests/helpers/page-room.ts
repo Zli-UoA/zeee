@@ -44,18 +44,45 @@ import { PageRoomObject } from '../../durable-objects/page-room';
 
 export { writes };
 
+/**
+ * The doc_page/doc_search rows a real room persists in DO storage. Pass the
+ * same object to a recreated setup() to simulate a restart against the same
+ * storage without ctx.id.name, like an alarm-only wake.
+ */
+export type PageRoomStorageMeta = {
+  pageId: string | null;
+  lastSearchAt: number | null;
+  searchDirty: boolean;
+};
+
 export function setup(
   initial: Uint8Array[] = [],
   initialSnapshot?: Uint8Array,
   connected?: WebSocket[],
-  options?: { db: D1Database; pageId: string },
+  options?: {
+    db?: D1Database;
+    pageId?: string;
+    meta?: PageRoomStorageMeta;
+    // Explicitly passing undefined simulates a wake where id.name is absent.
+    idName?: string | null | undefined;
+  },
 ) {
   let snapshot = initialSnapshot ?? null;
   const rows = [...initial];
+  const meta: PageRoomStorageMeta = options?.meta ?? {
+    pageId: null,
+    lastSearchAt: null,
+    searchDirty: true,
+  };
   const exec = vi.fn((query: string, ...args: unknown[]) => {
     if (query.startsWith('INSERT INTO doc_update')) rows.push(args[0] as Uint8Array);
     if (query.startsWith('DELETE FROM doc_update')) rows.length = 0;
     if (query.startsWith('INSERT INTO doc_snapshot')) snapshot = args[0] as Uint8Array;
+    if (query.startsWith('INSERT INTO doc_page')) meta.pageId = args[0] as string;
+    if (query.startsWith('INSERT INTO doc_search')) {
+      meta.lastSearchAt = args[0] as number;
+      meta.searchDirty = args[1] !== 0;
+    }
     return {
       toArray: () => {
         if (query.startsWith('SELECT COUNT(*) AS count, MAX(seq)')) {
@@ -64,6 +91,14 @@ export function setup(
         if (query.startsWith('SELECT data')) return rows.map((data) => ({ data }));
         if (query.startsWith('SELECT state')) {
           return snapshot ? [{ state: snapshot, created_at: Date.now() }] : [];
+        }
+        if (query.startsWith('SELECT page_id')) {
+          return meta.pageId ? [{ page_id: meta.pageId }] : [];
+        }
+        if (query.startsWith('SELECT last_search_at')) {
+          return meta.lastSearchAt === null
+            ? []
+            : [{ last_search_at: meta.lastSearchAt, dirty: meta.searchDirty ? 1 : 0 }];
         }
         return [];
       },
@@ -90,7 +125,12 @@ export function setup(
     deserializeAttachment: () => null,
   } as unknown as WebSocket;
   const ctx = {
-    id: { name: options?.pageId ?? 'page-1' },
+    id: {
+      name:
+        options && 'idName' in options
+          ? (options.idName ?? undefined)
+          : (options?.pageId ?? 'page-1'),
+    },
     storage: {
       sql: { exec },
       transactionSync,
@@ -109,6 +149,7 @@ export function setup(
     transactionSync,
     ctx,
     setAlarm,
+    meta,
     snapshot: () => snapshot,
   };
 }

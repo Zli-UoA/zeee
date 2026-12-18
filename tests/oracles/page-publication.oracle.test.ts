@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import { ensureSchema } from '../../src/server/schema';
 import { sqliteD1 } from '../helpers/d1';
 import { observeHistory } from '../helpers/oracle-history';
-import { send, setup, writes } from '../helpers/page-room';
+import { send, setup, writes, type PageRoomStorageMeta } from '../helpers/page-room';
 
 const seconds = 1_000;
 const law = 'saved edits reach search';
@@ -90,8 +90,16 @@ oracleProperty({
       await ensureSchema(db);
       sqlite.exec("INSERT INTO app_user VALUES ('author','local','author','author','Author',0,0)");
       const page = await actual.createPage(db, 'room', 'author');
+      // A restart shares the DO storage rows/meta but gets no ctx.id.name,
+      // like an alarm-only wake: the room must restore its page id itself.
+      let meta: PageRoomStorageMeta | undefined;
       function openRoom(rows: Uint8Array[] = []) {
-        const harness = setup(rows, undefined, undefined, { db, pageId: page.id });
+        const harness = setup(rows, undefined, undefined, {
+          db,
+          pageId: page.id,
+          ...(meta ? { meta, idName: undefined } : {}),
+        });
+        meta = harness.meta;
         harness.setAlarm.mockImplementation(async (at) => {
           alarmAt = at;
         });

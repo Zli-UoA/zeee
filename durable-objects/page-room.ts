@@ -31,6 +31,9 @@ export class PageRoomObject extends DurableObject<Env> {
   private lastActorId: string | null = null;
   private lastSnapshotAt = 0;
   private lastSearchAt = 0;
+  // Until load() finds a persisted row, assume the text may not be reflected
+  // in search yet. A reflected materialization clears this (doc_search).
+  private searchDirty = true;
   private scheduledAlarmAt: number | null = null;
   private importing = false;
   // Alarm materialization and imports both touch DO storage and D1. Serialize
@@ -66,7 +69,35 @@ export class PageRoomObject extends DurableObject<Env> {
         actor_id TEXT,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS doc_page (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        page_id TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS doc_search (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        last_search_at INTEGER NOT NULL,
+        dirty INTEGER NOT NULL
+      );
     `);
+
+    // An alarm can wake the room without ctx.id.name (and without a fetch()
+    // to recover the id from the URL), so the page id must survive restarts
+    // in storage. Backfill it here for rooms created before doc_page existed.
+    if (this.pageId) {
+      this.persistPageId();
+    } else {
+      const page = this.ctx.storage.sql
+        .exec('SELECT page_id FROM doc_page WHERE id = 1')
+        .toArray()[0] as { page_id: string } | undefined;
+      this.pageId = page?.page_id ?? '';
+    }
+    const search = this.ctx.storage.sql
+      .exec('SELECT last_search_at, dirty FROM doc_search WHERE id = 1')
+      .toArray()[0] as { last_search_at: number; dirty: number } | undefined;
+    if (search) {
+      this.lastSearchAt = search.last_search_at;
+      this.searchDirty = search.dirty !== 0;
+    }
 
     const actor = this.ctx.storage.sql
       .exec('SELECT actor_id FROM doc_actor WHERE id = 1')
@@ -90,8 +121,11 @@ export class PageRoomObject extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (!this.pageId) this.pageId = url.pathname.split('/')[2] ?? '';
     await this.ready;
+    if (!this.pageId) {
+      this.pageId = url.pathname.split('/')[2] ?? '';
+      if (this.pageId) this.persistPageId();
+    }
 
     const userId = request.headers.get('x-zeee-user');
     const userName = request.headers.get('x-zeee-name') ?? 'someone';
@@ -217,16 +251,51 @@ export class PageRoomObject extends DurableObject<Env> {
       );
       this.lastActorId = actorId;
     }
-    this.scheduleMaterializeAlarm();
+    this.markSearchPending();
+    // The edit is already logged above, so a failed reservation here only
+    // delays materialization until the next edit re-schedules it. The alarm
+    // path below awaits the same helper and fails instead, so the runtime
+    // retries it rather than dropping a pending search refresh.
+    void this.scheduleMaterializeAlarm().catch(() => undefined);
   }
 
-  private scheduleMaterializeAlarm(at = Date.now() + MATERIALIZE_DEBOUNCE_MS): void {
+  private persistPageId(): void {
+    this.ctx.storage.sql.exec(
+      'INSERT INTO doc_page (id, page_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET page_id = excluded.page_id',
+      this.pageId,
+    );
+  }
+
+  private persistSearchState(): void {
+    this.ctx.storage.sql.exec(
+      'INSERT INTO doc_search (id, last_search_at, dirty) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET last_search_at = excluded.last_search_at, dirty = excluded.dirty',
+      this.lastSearchAt,
+      this.searchDirty ? 1 : 0,
+    );
+  }
+
+  private markSearchPending(): void {
+    if (this.searchDirty) return;
+    this.searchDirty = true;
+    this.persistSearchState();
+  }
+
+  private markSearchReflected(at: number): void {
+    this.lastSearchAt = at;
+    this.searchDirty = false;
+    this.persistSearchState();
+  }
+
+  private async scheduleMaterializeAlarm(at = Date.now() + MATERIALIZE_DEBOUNCE_MS): Promise<void> {
     // An edit can need a body save before a pending search refresh.
     if (this.scheduledAlarmAt !== null && this.scheduledAlarmAt <= at) return;
     this.scheduledAlarmAt = at;
-    void this.ctx.storage.setAlarm(at).catch(() => {
+    try {
+      await this.ctx.storage.setAlarm(at);
+    } catch (error) {
       if (this.scheduledAlarmAt === at) this.scheduledAlarmAt = null;
-    });
+      throw error;
+    }
   }
 
   private broadcast(payload: unknown, exclude?: WebSocket): void {
@@ -270,15 +339,20 @@ export class PageRoomObject extends DurableObject<Env> {
 
     const now = Date.now();
     const nextSearchAt = this.lastSearchAt + SEARCH_INTERVAL_MS;
-    const updateSearch = now >= nextSearchAt;
+    const updateSearch = this.searchDirty && now >= nextSearchAt;
     const markdown = this.text.toJSON();
     await materializePage(this.env.DB, this.pageId, markdown, this.lastActorId, updateSearch);
     if (updateSearch) {
-      this.lastSearchAt = now;
-    } else {
-      // Refresh the search index even if no more edits arrive.
-      this.scheduleMaterializeAlarm(nextSearchAt);
+      this.markSearchReflected(now);
+    } else if (this.searchDirty) {
+      // Refresh the search index even if no more edits arrive. Awaiting the
+      // reservation makes a setAlarm failure fail this alarm, so the runtime
+      // retries it instead of silently dropping the pending refresh.
+      await this.scheduleMaterializeAlarm(nextSearchAt);
     }
+    // Otherwise search already reflects this text (replace/snapshot/import
+    // materialize with a search update synchronously), so scheduling another
+    // rebuild would only delete and reinsert identical FTS rows.
 
     const latest = await latestRevision(this.env.DB, this.pageId);
     if (
@@ -311,7 +385,7 @@ export class PageRoomObject extends DurableObject<Env> {
   private async snapshot(userId: string): Promise<Response> {
     const markdown = this.text.toJSON();
     await materializePage(this.env.DB, this.pageId, markdown, this.lastActorId);
-    this.lastSearchAt = Date.now();
+    this.markSearchReflected(Date.now());
     const version = await createRevision(this.env.DB, this.pageId, markdown, userId, true);
     return Response.json({ version, markdown });
   }
@@ -403,19 +477,21 @@ export class PageRoomObject extends DurableObject<Env> {
     this.text = replacement.getText('markdown');
     this.lastActorId = userId;
     this.lastSnapshotAt = now;
+    this.markSearchPending();
     // No broadcast: connected clients were rejected with 409 above.
 
     const markdown = this.text.toJSON();
     try {
       await materializePage(this.env.DB, this.pageId, markdown, userId);
-      this.lastSearchAt = Date.now();
+      this.markSearchReflected(Date.now());
       const version = await createRevision(this.env.DB, this.pageId, markdown, userId, true);
       return Response.json({ version, by: userName });
     } catch (error) {
       // The DO already holds the imported state and snapshot. If D1 is down,
       // schedule materialization so page_body is not stuck on the old text
-      // until somebody edits the page again.
-      this.scheduleMaterializeAlarm();
+      // until somebody edits the page again. The D1 error stays primary: the
+      // caller sees this import fail and can retry it.
+      await this.scheduleMaterializeAlarm().catch(() => undefined);
       throw error;
     }
   }
@@ -445,7 +521,7 @@ export class PageRoomObject extends DurableObject<Env> {
     this.broadcast({ type: 'update', update: encodeBase64(update) });
 
     await materializePage(this.env.DB, this.pageId, this.text.toJSON(), userId);
-    this.lastSearchAt = Date.now();
+    this.markSearchReflected(Date.now());
     const version = await createRevision(
       this.env.DB,
       this.pageId,

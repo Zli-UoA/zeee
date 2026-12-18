@@ -311,4 +311,51 @@ describe('PageRoom durable acknowledgements', () => {
     expect(harness.setAlarm.mock.calls).toHaveLength(1);
     expect(await readState(harness)).toBe('imported');
   });
+
+  it('restores the page id from storage when an alarm wakes a room without id.name', async () => {
+    const harness = setup([], undefined, [], { pageId: 'page-1' });
+    expect(await readState(harness)).toBe('');
+    await send(harness, updateFrom('persisted page'));
+
+    const restarted = setup(harness.rows, undefined, [], {
+      meta: harness.meta,
+      idName: undefined,
+    });
+    await restarted.room.alarm();
+    expect(writes.materialize).toHaveBeenLastCalledWith(
+      undefined,
+      'page-1',
+      'persisted page',
+      null,
+      true,
+    );
+  });
+
+  it('fails the alarm when rescheduling the search refresh fails, so it can retry', async () => {
+    const harness = setup();
+    await send(harness, updateFrom('first'));
+    await harness.room.alarm();
+
+    await send(harness, updateFrom('second'));
+    harness.setAlarm.mockRejectedValueOnce(new Error('alarm storage down'));
+    await expect(harness.room.alarm()).rejects.toThrow('alarm storage down');
+
+    // The runtime retry re-materializes and reschedules the refresh.
+    await harness.room.alarm();
+    expect(harness.setAlarm.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('does not schedule a search rebuild after replace already refreshed search', async () => {
+    const harness = setup([updateFrom('old')], undefined, []);
+    expect(await readState(harness)).toBe('old');
+
+    const response = await harness.room.fetch(replaceRequest('replacement'));
+    expect(response.status).toBe(200);
+    expect(harness.setAlarm.mock.calls).toHaveLength(1);
+
+    await harness.room.alarm();
+    // No further reservation: the pending alarm finds search already clean.
+    expect(harness.setAlarm.mock.calls).toHaveLength(1);
+    expect(writes.materialize.mock.calls.at(-1)?.[4]).toBe(false);
+  });
 });
