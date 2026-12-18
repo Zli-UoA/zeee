@@ -358,4 +358,44 @@ describe('PageRoom durable acknowledgements', () => {
     expect(harness.setAlarm.mock.calls).toHaveLength(1);
     expect(writes.materialize.mock.calls.at(-1)?.[4]).toBe(false);
   });
+
+  it('keeps search pending for an edit that arrives during materialization', async () => {
+    const harness = setup();
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await send(harness, updateFrom('first'));
+
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started!: () => void;
+      const materializeStarted = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      writes.materialize.mockImplementationOnce(async () => {
+        started();
+        await gate;
+      });
+
+      const alarming = harness.room.alarm();
+      await materializeStarted;
+      // An edit lands while the alarm is still waiting on D1. It must not be
+      // treated as already reflected by the in-flight search update.
+      await send(harness, updateFrom('second'));
+      release();
+      await alarming;
+
+      // Once the indexing interval ends, the latest text reaches search even
+      // though no further edits arrive.
+      now += 61_000;
+      await harness.room.alarm();
+      const last = writes.materialize.mock.calls.at(-1)!;
+      expect(String(last[2])).toContain('second');
+      expect(last[4]).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });
