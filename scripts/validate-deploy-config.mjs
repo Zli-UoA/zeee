@@ -72,6 +72,15 @@ if (!pageRoom) {
   fail('Missing Durable Object binding "PAGE_ROOM"');
 }
 
+const attachments = (config.r2_buckets ?? []).find((binding) => binding.binding === 'ATTACHMENTS');
+if (!attachments) {
+  fail('Missing R2 binding "ATTACHMENTS"');
+}
+const attachmentsBucket = attachments.bucket_name ?? attachments.name;
+if (attachmentsBucket !== 'zeee-assets') {
+  fail(`Expected R2 bucket "zeee-assets", got ${JSON.stringify(attachmentsBucket)}`);
+}
+
 if (existsSync(join(dirname(configPath), '.dev.vars'))) {
   fail(`${dirname(configPath)}/.dev.vars must not be shipped`);
 }

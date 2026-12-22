@@ -1,6 +1,6 @@
 import { useEmojis } from '../emoji/useEmojis';
 import { emojiCompletion } from '../emoji/markdown';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, type RefObject } from 'react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import {
@@ -28,6 +28,12 @@ type Props = {
   undoManager: Y.UndoManager;
   targets: LinkTarget[];
   className?: string;
+  onFiles?: (files: File[]) => void;
+  handleRef?: RefObject<CodeEditorHandle | null>;
+};
+
+export type CodeEditorHandle = {
+  insertMarkdown: (text: string) => void;
 };
 
 const escapeToTabFocus: Command = (view) => {
@@ -64,7 +70,15 @@ const editorTheme = EditorView.theme({
   },
 });
 
-export default function CodeEditor({ text, awareness, undoManager, targets, className }: Props) {
+export default function CodeEditor({
+  text,
+  awareness,
+  undoManager,
+  targets,
+  className,
+  onFiles,
+  handleRef,
+}: Props) {
   const { emojis, shortcodes, accounts } = useEmojis();
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
@@ -72,8 +86,29 @@ export default function CodeEditor({ text, awareness, undoManager, targets, clas
   shortcodesRef.current = shortcodes;
   const emojisRef = useRef(emojis);
   emojisRef.current = emojis;
+  const onFilesRef = useRef(onFiles);
+  onFilesRef.current = onFiles;
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
   const helpId = useId();
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      insertMarkdown(value: string) {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: value },
+          selection: { anchor: from + value.length },
+          scrollIntoView: true,
+        });
+        view.focus();
+      },
+    }),
+    [handleRef],
+  );
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -98,6 +133,22 @@ export default function CodeEditor({ text, awareness, undoManager, targets, clas
           ],
         }),
         EditorView.lineWrapping,
+        EditorView.domEventHandlers({
+          paste: (event) => {
+            const files = clipboardFiles(event.clipboardData);
+            if (files.length === 0) return false;
+            event.preventDefault();
+            onFilesRef.current?.(files);
+            return true;
+          },
+          drop: (event) => {
+            const files = Array.from(event.dataTransfer?.files ?? []);
+            if (files.length === 0) return false;
+            event.preventDefault();
+            onFilesRef.current?.(files);
+            return true;
+          },
+        }),
         EditorView.contentAttributes.of({
           'aria-label': '本文',
           'aria-describedby': helpId,
@@ -107,7 +158,11 @@ export default function CodeEditor({ text, awareness, undoManager, targets, clas
       ],
       parent: containerRef.current,
     });
-    return () => view.destroy();
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
   }, [text, awareness, undoManager, targets, helpId]);
 
   return (
@@ -122,6 +177,19 @@ export default function CodeEditor({ text, awareness, undoManager, targets, clas
 
 function wikiCompletionSource(targets: LinkTarget[]): CompletionSource {
   return (context) => wikiCompletionResult(targets, context.state.doc.toString(), context.pos);
+}
+
+function clipboardFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  if (data.files?.length) return Array.from(data.files);
+  const files: File[] = [];
+  for (let index = 0; index < (data.items?.length ?? 0); index++) {
+    const item = data.items[index];
+    if (item.kind !== 'file') continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
 }
 
 function wikiCompletionResult(
