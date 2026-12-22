@@ -52,6 +52,27 @@ R2 secrets が未設定のままデプロイすると、deploy は skip され�
 - 特定の commit を出したいときは `workflow_dispatch` の `ref` に SHA を指定する
 - 同じ ref の再実行が必要なときも `workflow_dispatch` を使う
 
+## 添付ファイル（R2）
+
+- 画像・PDF・HTML などの添付は R2 bucket `zeee-assets`（binding `ATTACHMENTS`）に保存し、メタデータは D1 の `attachment` に持つ。公開カスタムドメインと CORS は付けない。
+- 配信はログイン必須の `/api/attachments/:id`。画像（SVG 含む）・PDF・テキストは表示し、HTML / XML と未知のバイナリはダウンロードとして返す。ユーザー HTML を `text/html` で返さないこと。
+- ページの完全削除は R2 オブジェクトを消してから D1 行を消す。R2 削除に失敗したページはゴミ箱に残るので、同じ操作を再試行する。
+- 添付は D1 のダンプに含まれない。バックアップは `zeee-assets` を別 bucket へ S3 同期して取得する。
+
+  ```sh
+  AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=auto \
+    aws s3 sync s3://zeee-assets "$BACKUP_DIR/attachments" --endpoint-url "$S3_ENDPOINT"
+  ```
+
+- 孤児オブジェクト（アップロード後の D1 失敗などで残ったもの）は、S3 の一覧と `SELECT object_key FROM attachment;` を突き合わせて削除する。
+
+  ```sh
+  aws s3 ls s3://zeee-assets/pages/ --recursive --endpoint-url "$S3_ENDPOINT"
+  aws s3 rm "s3://zeee-assets/<orphan-key>" --endpoint-url "$S3_ENDPOINT"
+  ```
+
+- `scripts/validate-deploy-config.mjs` が本番 config の `ATTACHMENTS` binding と bucket 名を検証する。
+
 ## ページパス一意性 migration（0002_path_uniqueness）
 
 ページタイトルは `/` 区切りのパスとして扱う。`migrations/0002_path_uniqueness.sql` は次を DB で保証する。
