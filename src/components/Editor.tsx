@@ -10,6 +10,7 @@ import {
   EyeIcon,
   FloppyDiskIcon,
   ListBulletsIcon,
+  PaperclipIcon,
   PencilSimpleIcon,
   TrashIcon,
   XIcon,
@@ -17,9 +18,11 @@ import {
 import type { ZeeeProvider, Collaborator, ConnectionStatus, SaveStatus } from '../client/provider';
 import type { PageRecord, PageNavigation, RevisionRecord, SessionUser } from '../server/types';
 import type { LinkTarget } from '../markdown/wiki';
+import { attachmentMarkdown, uploadAttachment } from '../client/attachments';
 import { updatePageTitleByPath } from '../client/pagePathApi';
 import { formatDate } from '../shared/format';
 import { pagePathName, validatePagePath } from '../shared/pagePath';
+import type { CodeEditorHandle } from './CodeEditor';
 import { MobileSheet } from './MobileSheet';
 import { PagePathBreadcrumb } from './PagePathBreadcrumb';
 import { PagePathInput } from './PagePathInput';
@@ -86,6 +89,10 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreError, setRestoreError] = useState('');
   const [error, setError] = useState('');
+  const [uploading, setUploading] = useState(0);
+  const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const codeEditorRef = useRef<CodeEditorHandle | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const targets = useMemo<LinkTarget[]>(
     () => linkTargets ?? pages.map((item) => ({ ...item, aliases: [] as string[] })),
@@ -398,6 +405,26 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
   }
 
   const others = users.filter((item) => item.name !== user.displayName);
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      const queue = files.filter((file) => file.size > 0);
+      if (queue.length === 0) return;
+      setUploading((count) => count + queue.length);
+      setUploadErrors([]);
+      for (const file of queue) {
+        try {
+          const attachment = await uploadAttachment(page.id, file);
+          codeEditorRef.current?.insertMarkdown(attachmentMarkdown(attachment));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setUploadErrors((errors) => [...errors, `${file.name}: ${message}`]);
+        } finally {
+          setUploading((count) => count - 1);
+        }
+      }
+    },
+    [page.id],
+  );
   const sidePanelActionLabel = sidePanelInfo.hasToc
     ? sidePanelInfo.hasBacklinks
       ? '目次とバックリンク'
@@ -470,6 +497,18 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
               >
                 {mode === 'read' ? '編集' : '閲覧'}
               </Button>
+              {mode === 'edit' ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  icon={<PaperclipIcon size={15} />}
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading > 0}
+                  title="画像・PDF・テキストなどを添付"
+                >
+                  ファイル
+                </Button>
+              ) : null}
               {showSidePanelToggle ? (
                 <Button
                   type="button"
@@ -524,6 +563,17 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
             </div>
           </div>
         </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = '';
+            void handleFiles(files);
+          }}
+        />
       </header>
 
       {error ? (
@@ -531,6 +581,23 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
           <Text variant="error" size="sm">
             {error}
           </Text>
+        </div>
+      ) : null}
+
+      {uploading > 0 ? (
+        <div role="status" aria-live="polite">
+          <Text size="sm">{uploading} 件をアップロード中…</Text>
+        </div>
+      ) : null}
+
+      {uploadErrors.length > 0 ? (
+        <div role="alert" className="flex flex-col items-start gap-1">
+          <Text variant="error" size="sm">
+            {uploadErrors.join(' / ')}
+          </Text>
+          <Button type="button" variant="ghost" onClick={() => setUploadErrors([])}>
+            閉じる
+          </Button>
         </div>
       ) : null}
 
@@ -594,6 +661,8 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
                       undoManager={collaboration.undoManager}
                       targets={targets}
                       className={editorClassName}
+                      handleRef={codeEditorRef}
+                      onFiles={(files) => void handleFiles(files)}
                     />
                   ) : (
                     <div aria-busy="true" className={editorClassName} />

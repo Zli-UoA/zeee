@@ -1,5 +1,6 @@
 export type Env = {
   DB: D1Database;
+  ATTACHMENTS: R2Bucket;
   ZEEE_DEV_AUTH?: string;
   AUTHZ_ISSUER?: string;
   AUTHZ_CLIENT_ID?: string;

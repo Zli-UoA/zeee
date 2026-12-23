@@ -16,6 +16,7 @@ const baseConfig = {
     ZEEE_MIGRATION_IMPORT: '',
   },
   d1_databases: [{ binding: 'DB', database_name: 'zeee' }],
+  r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: 'zeee-assets' }],
   durable_objects: {
     bindings: [{ name: 'PAGE_ROOM', class_name: 'PageRoomDurableObject' }],
   },
@@ -198,5 +199,16 @@ describe('validate-deploy-config', () => {
     const missingRoom = validate({ ...baseConfig, durable_objects: { bindings: [] } });
     expect(missingRoom.status).toBe(1);
     expect(missingRoom.stderr).toContain('PAGE_ROOM');
+
+    const missingAttachments = validate({ ...baseConfig, r2_buckets: [] });
+    expect(missingAttachments.status).toBe(1);
+    expect(missingAttachments.stderr).toContain('ATTACHMENTS');
+
+    const wrongAttachmentsBucket = validate({
+      ...baseConfig,
+      r2_buckets: [{ binding: 'ATTACHMENTS', bucket_name: 'zeee-assets-dev' }],
+    });
+    expect(wrongAttachmentsBucket.status).toBe(1);
+    expect(wrongAttachmentsBucket.stderr).toContain('zeee-assets-dev');
   });
 });
