@@ -54,10 +54,25 @@ describe('sniffAttachment', () => {
     });
   });
 
-  it('detects PDF even with the allowed leading junk', () => {
-    expect(sniffAttachment(text('junk %PDF-1.7\nrest'))).toEqual({
+  it('detects PDF even with binary junk before the header', () => {
+    expect(sniffAttachment(concat([0x00, 0x01], text('%PDF-1.7\nrest')))).toEqual({
       kind: 'pdf',
       contentType: 'application/pdf',
+    });
+    expect(sniffAttachment(text('%PDF-1.7\n'))).toEqual({
+      kind: 'pdf',
+      contentType: 'application/pdf',
+    });
+    expect(sniffAttachment(text('\n%PDF-1.7'))).toEqual({
+      kind: 'pdf',
+      contentType: 'application/pdf',
+    });
+  });
+
+  it('does not treat plain text that mentions %PDF- as a PDF', () => {
+    expect(sniffAttachment(text('# メモ\n\nPDF のヘッダーは `%PDF-1.7`。'))).toEqual({
+      kind: 'text',
+      contentType: 'text/plain',
     });
   });
 
@@ -68,6 +83,16 @@ describe('sniffAttachment', () => {
     });
     expect(
       sniffAttachment(text('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>')),
+    ).toEqual({ kind: 'svg', contentType: 'image/svg+xml' });
+    expect(
+      sniffAttachment(
+        text(
+          '<?xml version="1.0" encoding="UTF-8"?>\n<!-- Generator: Adobe Illustrator -->\n<svg xmlns="http://www.w3.org/2000/svg"/>',
+        ),
+      ),
+    ).toEqual({ kind: 'svg', contentType: 'image/svg+xml' });
+    expect(
+      sniffAttachment(text('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN">\n<svg/>')),
     ).toEqual({ kind: 'svg', contentType: 'image/svg+xml' });
     expect(sniffAttachment(text('<!DOCTYPE html><html><body><svg/></body></html>'))).toEqual({
       kind: 'html',

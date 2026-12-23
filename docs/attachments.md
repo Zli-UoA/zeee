@@ -123,7 +123,8 @@ INSERT OR REPLACE INTO meta (key, value) VALUES ('migration:0003_attachments', '
 | その他                           | `file`  | `application/octet-stream` | `attachment`                              |
 
 - テキスト判定は BOM・先頭空白を無視し、大文字小文字を区別しない
-- SVG は BOM・XML 宣言・空白を無視して最初の `<svg` で判定する。`<html` が先に現れたら HTML
+- SVG は BOM・XML 宣言・コメント・空白を無視して最初の `<svg`（または SVG の DOCTYPE）で判定する。`<html` が先に現れたら HTML
+- PDF は先頭（空白を除く）の `%PDF-` で判定する。先頭がバイナリのときのみ、1024 バイト以内の `%PDF-` も許す（テキスト中の `%PDF-` は PDF にしない）
 - PNG は 8 バイトのシグネチャ、JPEG は `FF D8 FF`、GIF は `GIF87a` / `GIF89a`、WebP は `RIFF....WEBP`、AVIF は ISO BMFF の `ftyp` brand
 - 判定に悩むものは `file`（ダウンロード）に倒す
 

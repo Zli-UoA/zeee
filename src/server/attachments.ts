@@ -74,6 +74,29 @@ function decodeTextHead(bytes: Uint8Array): string | null {
 }
 
 /**
+ * Skip the prolog that may precede the root element: an XML declaration and
+ * leading comments. Exported SVGs commonly include both.
+ */
+function stripMarkupProlog(text: string): string {
+  let rest = text.replace(/^\uFEFF/, '').trimStart();
+  for (;;) {
+    const declaration = /^<\?xml[\s\S]*?\?>/i.exec(rest);
+    if (declaration) {
+      rest = rest.slice(declaration[0].length).trimStart();
+      continue;
+    }
+    if (rest.startsWith('<!--')) {
+      const end = rest.indexOf('-->');
+      if (end === -1) return rest;
+      rest = rest.slice(end + 3).trimStart();
+      continue;
+    }
+    break;
+  }
+  return rest;
+}
+
+/**
  * Decide how an upload may be served from its bytes alone. The declared
  * filename and Content-Type are deliberately ignored: they are attacker
  * controlled, while the response policy depends on this result.
@@ -98,28 +121,40 @@ export function sniffAttachment(bytes: Uint8Array): SniffedAttachment {
       return { kind: 'image', contentType: 'image/avif' };
     }
   }
-  // The PDF spec allows a small amount of leading junk before %PDF-.
-  if (ascii(bytes, 0, 1024).includes('%PDF-')) {
+  if (ascii(bytes, 0, 5) === '%PDF-') {
     return { kind: 'pdf', contentType: 'application/pdf' };
   }
 
   const text = decodeTextHead(bytes);
-  if (text === null) return { kind: 'file', contentType: 'application/octet-stream' };
+  if (text !== null) {
+    if (text.trimStart().startsWith('%PDF-')) {
+      return { kind: 'pdf', contentType: 'application/pdf' };
+    }
 
-  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
-  const withoutDeclaration = trimmed.replace(/^<\?xml[^>]*\?>/i, '').trimStart();
-  const lower = withoutDeclaration.toLowerCase();
-  if (lower.startsWith('<svg') && (lower.length === 4 || /[\s>]/.test(lower[4]))) {
-    return { kind: 'svg', contentType: 'image/svg+xml' };
+    const markup = stripMarkupProlog(text);
+    const lower = markup.toLowerCase();
+    if (lower.startsWith('<svg') && (lower.length === 4 || /[\s>]/.test(lower[4]))) {
+      return { kind: 'svg', contentType: 'image/svg+xml' };
+    }
+    if (/^<!doctype\s+svg(?:\s|>)/i.test(markup)) {
+      return { kind: 'svg', contentType: 'image/svg+xml' };
+    }
+    if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) {
+      return { kind: 'html', contentType: 'text/html' };
+    }
+    if (/^<(!doctype|[a-z])/i.test(markup)) {
+      // Unknown markup stays a download; it is never served as a document.
+      return { kind: 'html', contentType: 'application/xml' };
+    }
+    return { kind: 'text', contentType: 'text/plain' };
   }
-  if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) {
-    return { kind: 'html', contentType: 'text/html' };
+
+  // Binary uploads that are not recognized above may still be PDFs with
+  // leading junk; the spec allows the header anywhere in the first 1024 bytes.
+  if (ascii(bytes, 0, 1024).includes('%PDF-')) {
+    return { kind: 'pdf', contentType: 'application/pdf' };
   }
-  if (/^<(!doctype|[a-z])/i.test(withoutDeclaration) || /^<\?xml/i.test(trimmed)) {
-    // Unknown markup stays a download; it is never served as a document.
-    return { kind: 'html', contentType: 'application/xml' };
-  }
-  return { kind: 'text', contentType: 'text/plain' };
+  return { kind: 'file', contentType: 'application/octet-stream' };
 }
 
 export function sanitizeFilename(raw: string | null | undefined): string {
