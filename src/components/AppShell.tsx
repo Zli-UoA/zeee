@@ -528,7 +528,6 @@ function AccountMenu({ user }: { user: SessionUser }) {
           <p className="truncate text-sm text-kumo-subtle">@{user.username}</p>
         </div>
         <DropdownMenu.Separator />
-        <DropdownMenu.LinkItem href="/zoo">Zoo 連携</DropdownMenu.LinkItem>
         <DropdownMenu.LinkItem href="/auth/logout" icon={<SignOutIcon size={16} />}>
           ログアウト
         </DropdownMenu.LinkItem>

@@ -18,11 +18,6 @@ CREATE TABLE IF NOT EXISTS app_user (
   UNIQUE (issuer, subject)
 );
 
-CREATE TABLE IF NOT EXISTS zoo_account_links (
-  user_id TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
-  linked_at INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS session (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
