@@ -37,9 +37,19 @@ export async function authorizeZoo(c: CloudContext) {
       return jsonError(c, 403, 'invalid grant');
     subject = payload.sub;
   } catch (e) {
-    if (e instanceof errors.JWKSTimeout || !(e instanceof errors.JOSEError))
-      return jsonError(c, 503, 'issuer unavailable');
-    return jsonError(c, 401, 'invalid credentials');
+    // A non-200 or malformed JWKS response also throws JOSEError.
+    if (
+      e instanceof errors.JWTClaimValidationFailed ||
+      e instanceof errors.JWTExpired ||
+      e instanceof errors.JWTInvalid ||
+      e instanceof errors.JWSInvalid ||
+      e instanceof errors.JOSEAlgNotAllowed ||
+      e instanceof errors.JOSENotSupported ||
+      e instanceof errors.JWKSNoMatchingKey ||
+      e instanceof errors.JWSSignatureVerificationFailed
+    )
+      return jsonError(c, 401, 'invalid credentials');
+    return jsonError(c, 503, 'issuer unavailable');
   }
   const input = (await c.req.json().catch(() => null)) as {
     page_id?: unknown;

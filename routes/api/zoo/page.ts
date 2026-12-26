@@ -6,7 +6,10 @@ export const POST = defineHandler(async (c) => {
   const grant = await authorizeZoo(c);
   if (grant instanceof Response) return grant;
   const { db, input } = grant;
-  if (typeof input.page_id !== 'string' || !/^[a-f0-9-]{36}$/.test(input.page_id))
+  if (
+    typeof input.page_id !== 'string' ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.page_id)
+  )
     return jsonError(c, 400, 'invalid page id');
   const page = await db
     .prepare(

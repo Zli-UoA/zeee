@@ -29,7 +29,7 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.sqlite.close();
 });
 
-async function fixture() {
+async function fixture(authority = issuer) {
   vi.stubGlobal('fetch', async (url: string) => {
     expect(String(url)).toBe(issuer + '/jwks');
     return Response.json({ keys });
@@ -46,7 +46,7 @@ async function fixture() {
   const page = await createPage(db, 'Docs/Plan', user.id);
   async function read(overrides = {}, bearer = token, enabled = true, handler = POST) {
     const response = await handler({
-      env: { DB: db, AUTHZ_ISSUER: issuer, ZOO_OAUTH_CLIENT_ID: enabled ? 'sync' : '' },
+      env: { DB: db, AUTHZ_ISSUER: authority, ZOO_OAUTH_CLIENT_ID: enabled ? 'sync' : '' },
       header: () => {},
       req: {
         header: () => 'Bearer ' + bearer,
@@ -56,7 +56,7 @@ async function fixture() {
     } as unknown as CloudContext);
     return response as Response;
   }
-  return { db, page, read };
+  return { db, page, read, sqlite: store.sqlite };
 }
 
 it('returns only the selected active page and reflects subsequent edits', async () => {
@@ -71,6 +71,13 @@ it('returns only the selected active page and reflects subsequent edits', async 
   expect(await (await read()).json()).toMatchObject({ markdown: 'second\n' });
   await softDeletePage(db, page.id);
   expect((await read()).status).toBe(404);
+});
+
+it('distinguishes malformed page IDs from missing pages', async () => {
+  const { read } = await fixture();
+  expect((await read({ page_id: '-'.repeat(36) })).status).toBe(400);
+  expect((await read({ page_id: 'a'.repeat(36) })).status).toBe(400);
+  expect((await read({ page_id: crypto.randomUUID() })).status).toBe(404);
 });
 
 it('rejects forged credentials, ID tokens, wrong principals and wrong audiences', async () => {
@@ -103,4 +110,27 @@ it('lists and searches other authors without exposing bodies', async () => {
     expect(data.pages).toContainEqual({ id: page.id, title: 'Meeting', author: 'Bob' });
   }
   expect((await read({ page_id: page.id })).status).toBe(200);
+});
+
+it.each([429, 503])('reports a JWKS HTTP %i as a temporary outage', async (status) => {
+  const authority = 'https://keys-' + status + '.example.test';
+  const { read } = await fixture(authority);
+  vi.stubGlobal('fetch', async () => new Response(null, { status }));
+  expect((await read({}, await issue({ iss: authority }))).status).toBe(503);
+});
+
+it('omits a page deleted between search and catalogue enrichment', async () => {
+  const { db, sqlite, page, read } = await fixture();
+  const prepare = db.prepare.bind(db);
+  let deleted = false;
+  vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+    if (!deleted && sql.includes('WHERE p.id IN (')) {
+      sqlite.prepare('UPDATE page SET deleted_at = ? WHERE id = ?').run(Date.now(), page.id);
+      deleted = true;
+    }
+    return prepare(sql);
+  });
+  const result = await read({ query: 'Plan' }, token, true, list);
+  expect(deleted).toBe(true);
+  expect(await result.json()).toMatchObject({ pages: [] });
 });
