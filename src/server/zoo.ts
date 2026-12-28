@@ -37,7 +37,8 @@ export async function authorizeZoo(c: CloudContext) {
       return jsonError(c, 403, 'invalid grant');
     subject = payload.sub;
   } catch (e) {
-    // A non-200 or malformed JWKS response also throws JOSEError.
+    // A new kid can be missing during the remote JWKS cooldown. Reject
+    // the request as temporary without bypassing the issuer's fetch limit.
     if (
       e instanceof errors.JWTClaimValidationFailed ||
       e instanceof errors.JWTExpired ||
@@ -45,7 +46,6 @@ export async function authorizeZoo(c: CloudContext) {
       e instanceof errors.JWSInvalid ||
       e instanceof errors.JOSEAlgNotAllowed ||
       e instanceof errors.JOSENotSupported ||
-      e instanceof errors.JWKSNoMatchingKey ||
       e instanceof errors.JWSSignatureVerificationFailed
     )
       return jsonError(c, 401, 'invalid credentials');

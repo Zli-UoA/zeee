@@ -9,7 +9,7 @@ import { sqliteD1 } from './helpers/d1';
 const issuer = 'https://accounts.example.test';
 const { privateKey, publicKey } = await generateKeyPair('RS256');
 const keys = [{ ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }];
-const issue = (claims = {}, typ = 'at+jwt') =>
+const issue = (claims = {}, typ = 'at+jwt', kid = 'test') =>
   new SignJWT({
     iss: issuer,
     aud: 'https://zeee.zli.works/api/zoo',
@@ -20,7 +20,7 @@ const issue = (claims = {}, typ = 'at+jwt') =>
     ...claims,
   })
     .setIssuedAt()
-    .setProtectedHeader({ alg: 'RS256', kid: 'test', typ })
+    .setProtectedHeader({ alg: 'RS256', kid, typ })
     .sign(privateKey);
 const token = await issue();
 const stores: ReturnType<typeof sqliteD1>[] = [];
@@ -56,7 +56,7 @@ async function fixture(authority = issuer) {
     } as unknown as CloudContext);
     return response as Response;
   }
-  return { db, page, read, sqlite: store.sqlite };
+  return { db, page, user, read, sqlite: store.sqlite, queries: store.queries };
 }
 
 it('returns only the selected active page and reflects subsequent edits', async () => {
@@ -104,11 +104,15 @@ it('lists and searches other authors without exposing bodies', async () => {
   });
   const page = await createPage(db, 'Meeting', other.id);
   await materializePage(db, page.id, 'Private content');
-  for (const query of ['', 'Meeting']) {
+  for (const query of ['', 'Meeting', 'Private', 'Pr']) {
     const res = await read({ query }, token, true, list);
     const data = (await res.json()) as { pages: unknown[] };
     expect(data.pages).toContainEqual({ id: page.id, title: 'Meeting', author: 'Bob' });
   }
+  expect(await (await read({ query: '  ' }, token, true, list)).json()).toEqual({
+    pages: [],
+    cursor: null,
+  });
   expect((await read({ page_id: page.id })).status).toBe(200);
 });
 
@@ -119,12 +123,12 @@ it.each([429, 503])('reports a JWKS HTTP %i as a temporary outage', async (statu
   expect((await read({}, await issue({ iss: authority }))).status).toBe(503);
 });
 
-it('omits a page deleted between search and catalogue enrichment', async () => {
+it('checks deletion in the same query that returns the author', async () => {
   const { db, sqlite, page, read } = await fixture();
   const prepare = db.prepare.bind(db);
   let deleted = false;
   vi.spyOn(db, 'prepare').mockImplementation((sql) => {
-    if (!deleted && sql.includes('WHERE p.id IN (')) {
+    if (!deleted && sql.includes('page_fts MATCH')) {
       sqlite.prepare('UPDATE page SET deleted_at = ? WHERE id = ?').run(Date.now(), page.id);
       deleted = true;
     }
@@ -134,3 +138,30 @@ it('omits a page deleted between search and catalogue enrichment', async () => {
   expect(deleted).toBe(true);
   expect(await result.json()).toMatchObject({ pages: [] });
 });
+
+it('rejects an unknown signing key without prompting the user to reconnect', async () => {
+  const { read } = await fixture();
+  expect((await read()).status).toBe(200);
+  expect((await read({}, await issue({}, 'at+jwt', 'rotated'))).status).toBe(503);
+});
+
+it.each(['', 'Plan', 'Pl'])(
+  'paginates the Zoo catalogue without counts or excerpts for %s',
+  async (query) => {
+    const { db, user, read, queries } = await fixture();
+    for (let i = 0; i < 26; i++) await createPage(db, 'Plan ' + i, user.id);
+    queries.length = 0;
+    const first = (await (await read({ query }, token, true, list)).json()) as {
+      pages: { id: string }[];
+      cursor: string;
+    };
+    expect(first.pages).toHaveLength(25);
+    expect(first.cursor).toBeTruthy();
+    const next = (await (
+      await read({ query, cursor: first.cursor }, token, true, list)
+    ).json()) as typeof first;
+    expect(next.cursor).toBeNull();
+    expect(new Set([...first.pages, ...next.pages].map((p) => p.id)).size).toBe(27);
+    expect(queries.map((q) => q.sql).join(' ')).not.toMatch(/count\s*\(|snippet\s*\(|substr\s*\(/i);
+  },
+);
