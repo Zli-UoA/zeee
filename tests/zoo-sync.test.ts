@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { POST as list } from '../routes/api/zoo/pages';
 import { POST } from '../routes/api/zoo/page';
 import { createPage, materializePage, softDeletePage, upsertUser } from '../src/server/db';
+import { readCursor } from '../src/server/pagination';
 import { sqliteD1 } from './helpers/d1';
 
 const issuer = 'https://accounts.example.test';
@@ -145,21 +146,36 @@ it('rejects an unknown signing key without prompting the user to reconnect', asy
   expect((await read({}, await issue({}, 'at+jwt', 'rotated'))).status).toBe(503);
 });
 
-it.each(['', 'Plan', 'Pl'])(
-  'paginates the Zoo catalogue without counts or excerpts for %s',
-  async (query) => {
+it.each([
+  { query: '', kind: 'updated', failFts: false },
+  { query: 'Plan', kind: 'fts', failFts: false },
+  { query: 'Pl', kind: 'like', failFts: false },
+  { query: 'Plan', kind: 'like', failFts: true },
+])(
+  'paginates the Zoo catalogue without counts or excerpts for "$query" via $kind',
+  async ({ query, kind, failFts }) => {
     const { db, user, read, queries } = await fixture();
     for (let i = 0; i < 26; i++) await createPage(db, 'Plan ' + i, user.id);
+    let attempts = 0;
+    if (failFts) {
+      const prepare = db.prepare.bind(db);
+      vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+        if (sql.includes('page_fts MATCH') && ++attempts === 1) throw new Error('FTS unavailable');
+        return prepare(sql);
+      });
+    }
     queries.length = 0;
     const first = (await (await read({ query }, token, true, list)).json()) as {
       pages: { id: string }[];
       cursor: string;
     };
     expect(first.pages).toHaveLength(25);
-    expect(first.cursor).toBeTruthy();
+    expect(readCursor(first.cursor, ['updated', 'fts', 'like'], query)?.kind).toBe(kind);
     const next = (await (
       await read({ query, cursor: first.cursor }, token, true, list)
     ).json()) as typeof first;
+    if (failFts) expect(attempts).toBe(1);
+    expect(next.pages).toHaveLength(2);
     expect(next.cursor).toBeNull();
     expect(new Set([...first.pages, ...next.pages].map((p) => p.id)).size).toBe(27);
     expect(queries.map((q) => q.sql).join(' ')).not.toMatch(/count\s*\(|snippet\s*\(|substr\s*\(/i);
