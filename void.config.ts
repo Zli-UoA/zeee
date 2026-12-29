@@ -19,6 +19,7 @@ export default defineConfig({
       AUTHZ_ISSUER: 'https://account.zli.works/api/auth',
       AUTHZ_CLIENT_ID: 'ocfGoISXBgnRMqogOLEdYsZUXusTBczV',
       PUBLIC_ORIGIN: 'https://zeee.zli.works',
+      ZOO_OAUTH_CLIENT_ID: process.env.ZOO_OAUTH_CLIENT_ID ?? '',
       EMOJI_SERVICE_URL: process.env.EMOJI_SERVICE_URL ?? '',
       EMOJI_ACCOUNT_PROFILE_URL:
         process.env.EMOJI_ACCOUNT_PROFILE_URL ||

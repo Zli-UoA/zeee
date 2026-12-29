@@ -20,6 +20,16 @@ Zli sharEd knowlEdgE。Zli のメンバー向けの、esa 的な Markdown ドキ
 
 コメント、添付、通知、タグ、スペース、ページツリー、ページ単位 ACL はまだない。ログインした全員が全ページを編集できる。
 
+## Zoo のチャンネルノートと連携する
+
+Zoo と同じ AuthZ アカウントで一度 Zeee にログインする。Zoo のチャンネルの「ノート」で「Zeee から取り込む」を開き、「AuthZ で連携」から許可する。連携後は他の人が作成したページも検索できる。同期を開始したページのタイトルと本文だけをチャンネルに共有し、以後も Zeee での変更を Zoo に反映する。
+
+Zoo の「アカウント連携を解除」で本人が設定した全チャンネルの同期が止まる。取得済みの本文は Zoo に残り、再連携すると同期が再開する。個別に止める場合は Zoo のノートから同期を解除する。
+
+配備前に AuthZ で `https://zeee.zli.works/api/zoo` を API の resource として登録し、連携専用の公開クライアントの「APIへのアクセス」でこの resource を許可する。Zoo は認可要求とトークン交換で同じ `resource` を指定する。Zoo の `ZEEE_OAUTH_CLIENT_ID` と Zeee の `ZOO_OAUTH_CLIENT_ID` には同じ ID を使う。
+
+配備時は GitHub Environment `production` の変数 `ZOO_OAUTH_CLIENT_ID` に、Zoo が使う連携専用の AuthZ 公開クライアント ID を設定する。未設定の場合は連携を無効にする。`POST /api/zoo/pages` と `POST /api/zoo/page` は AuthZ の公開鍵でアクセストークンの署名を検証し、宛先 `https://zeee.zli.works/api/zoo`、クライアント ID、有効期限、スコープを確認する。発行者と subject が既存の Zeee アカウントに一致する場合に限り取得を許可する。現在は全有効ページが閲覧対象。ページ単位の閲覧制限を導入するときは両 API にも適用する。
+
 ## ローカル開発
 
 必要なもの:
