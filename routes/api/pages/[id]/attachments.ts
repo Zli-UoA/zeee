@@ -76,7 +76,7 @@ export const POST = defineHandler(async (c) => {
     httpMetadata: { contentType: sniffed.contentType },
   });
   try {
-    await insertAttachment(env.DB, {
+    const inserted = await insertAttachment(env.DB, {
       id,
       pageId,
       objectKey,
@@ -88,6 +88,15 @@ export const POST = defineHandler(async (c) => {
       createdBy: user.id,
       createdAt: Date.now(),
     });
+    if (!inserted) {
+      // The page was trashed or the quota was exceeded while this upload was
+      // in flight. Remove the object we already wrote and report the reason.
+      await env.ATTACHMENTS.delete(objectKey).catch(() => undefined);
+      const current = await getPage(env.DB, pageId);
+      return current
+        ? jsonError(c, 413, 'page attachment quota exceeded')
+        : jsonError(c, 404, 'page not found');
+    }
   } catch (error) {
     // Keep R2 and D1 consistent; a failed delete is collected by the GC.
     await env.ATTACHMENTS.delete(objectKey).catch(() => undefined);

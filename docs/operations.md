@@ -56,7 +56,7 @@ R2 secrets が未設定のままデプロイすると、deploy は skip され�
 
 - 画像・PDF・HTML などの添付は R2 bucket `zeee-assets`（binding `ATTACHMENTS`）に保存し、メタデータは D1 の `attachment` に持つ。公開カスタムドメインと CORS は付けない。
 - 配信はログイン必須の `/api/attachments/:id`。画像（SVG 含む）・PDF・テキストは表示し、HTML / XML と未知のバイナリはダウンロードとして返す。ユーザー HTML を `text/html` で返さないこと。
-- ページの完全削除は R2 オブジェクトを消してから D1 行を消す。R2 削除に失敗したページはゴミ箱に残るので、同じ操作を再試行する。
+- ページの完全削除は、先に D1 で `page.purge_started_at` を立ててから R2 オブジェクトを消し、最後に D1 行を消す。完全削除中のページは復元できない（`409 PAGE_PURGE_IN_PROGRESS`）。R2 削除に失敗したページはゴミ箱に残るので、同じ完全削除を再試行する。
 - 添付は D1 のダンプに含まれない。バックアップは `zeee-assets` を別 bucket へ S3 同期して取得する。
 
   ```sh
@@ -64,11 +64,20 @@ R2 secrets が未設定のままデプロイすると、deploy は skip され�
     aws s3 sync s3://zeee-assets "$BACKUP_DIR/attachments" --endpoint-url "$S3_ENDPOINT"
   ```
 
-- 孤児オブジェクト（アップロード後の D1 失敗などで残ったもの）は、S3 の一覧と `SELECT object_key FROM attachment;` を突き合わせて削除する。
+- 孤児オブジェクト（アップロード後の D1 失敗などで残ったもの）は、次のすべてを満たすものだけ削除する。
+  1. R2 オブジェクトの最終更新から 24 時間以上経過している。アップロードは R2 に保存してから D1 に登録するため、24 時間未満のオブジェクトは正常なアップロード中（R2 保存済み・D1 登録前）の可能性がある。
+  2. 削除直前に D1 の `attachment` に同じ `object_key` が無いことを確認する。
+  3. 完全削除中のページ（`page.purge_started_at IS NOT NULL`）のオブジェクトは対象にしない（完全削除の再試行で消える）。
 
   ```sh
   aws s3 ls s3://zeee-assets/pages/ --recursive --endpoint-url "$S3_ENDPOINT"
-  aws s3 rm "s3://zeee-assets/<orphan-key>" --endpoint-url "$S3_ENDPOINT"
+
+  # 候補キーが D1 に無いことを確認する（結果が空であること）
+  pnpm exec wrangler d1 execute DB --remote --config dist/wrangler.json \
+    --command "SELECT object_key FROM attachment WHERE object_key = '<candidate-key>'"
+
+  # 24 時間以上前で、上の確認が空のものだけ削除する
+  aws s3 rm "s3://zeee-assets/<candidate-key>" --endpoint-url "$S3_ENDPOINT"
   ```
 
 - `scripts/validate-deploy-config.mjs` が本番 config の `ATTACHMENTS` binding と bucket 名を検証する。

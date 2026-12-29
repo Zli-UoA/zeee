@@ -91,6 +91,8 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(0);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const [editorReady, setEditorReady] = useState(false);
+  const uploadingRef = useRef(0);
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
@@ -274,6 +276,9 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
   }, [mode, collaboration, markdown, busy]);
 
   function toggleMode() {
+    // Do not unmount the editor while uploads are pending; their Markdown
+    // would have nowhere to be inserted.
+    if (uploadingRef.current > 0) return;
     if (mode === 'read') {
       setOutlineOpen(false);
       setMode('edit');
@@ -409,17 +414,28 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
     async (files: File[]) => {
       const queue = files.filter((file) => file.size > 0);
       if (queue.length === 0) return;
+      if (!codeEditorRef.current) {
+        setUploadErrors(['エディタの準備ができていません。少し待ってから再試行してください。']);
+        return;
+      }
+      uploadingRef.current += queue.length;
       setUploading((count) => count + queue.length);
       setUploadErrors([]);
       for (const file of queue) {
         try {
           const attachment = await uploadAttachment(page.id, file);
-          codeEditorRef.current?.insertMarkdown(attachmentMarkdown(attachment));
+          if (!codeEditorRef.current?.insertMarkdown(attachmentMarkdown(attachment))) {
+            setUploadErrors((errors) => [
+              ...errors,
+              `${file.name}: 添付は保存されましたがエディタに挿入できませんでした (${attachment.url})`,
+            ]);
+          }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           setUploadErrors((errors) => [...errors, `${file.name}: ${message}`]);
         } finally {
-          setUploading((count) => count - 1);
+          uploadingRef.current = Math.max(0, uploadingRef.current - 1);
+          setUploading((count) => Math.max(0, count - 1));
         }
       }
     },
@@ -488,10 +504,13 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
                 variant={mode === 'read' ? 'primary' : 'secondary'}
                 icon={mode === 'read' ? <PencilSimpleIcon size={15} /> : <EyeIcon size={15} />}
                 onClick={toggleMode}
+                disabled={uploading > 0}
                 title={
                   mode === 'read'
                     ? '編集モードに切り替え（⌘E / Ctrl+E）'
-                    : '閲覧モードに切り替え（⌘E / Ctrl+E）'
+                    : uploading > 0
+                      ? 'アップロードの完了後に閲覧モードへ切り替えられます'
+                      : '閲覧モードに切り替え（⌘E / Ctrl+E）'
                 }
                 aria-keyshortcuts="Meta+E Control+E"
               >
@@ -503,8 +522,12 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
                   variant="secondary"
                   icon={<PaperclipIcon size={15} />}
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading > 0}
-                  title="画像・PDF・テキストなどを添付"
+                  disabled={uploading > 0 || !editorReady}
+                  title={
+                    editorReady
+                      ? '画像・PDF・テキストなどを添付'
+                      : 'エディタの準備中です。少し待ってから選択してください'
+                  }
                 >
                   ファイル
                 </Button>
@@ -662,6 +685,7 @@ export function Editor({ page, user, revisions, pages, linkTargets }: Props) {
                       targets={targets}
                       className={editorClassName}
                       handleRef={codeEditorRef}
+                      onReady={setEditorReady}
                       onFiles={(files) => void handleFiles(files)}
                     />
                   ) : (

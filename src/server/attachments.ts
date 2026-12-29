@@ -207,7 +207,8 @@ export function attachmentHeaders(
       break;
     case 'html':
       contentType = 'text/plain; charset=utf-8';
-      disposition = options.preview ? 'inline' : 'attachment';
+      // download=1 always wins, even when preview=1 is also present.
+      disposition = options.preview && !options.download ? 'inline' : 'attachment';
       break;
     case 'text':
       contentType = 'text/plain; charset=utf-8';
@@ -221,7 +222,9 @@ export function attachmentHeaders(
   headers.set('Content-Type', contentType);
   headers.set('Content-Disposition', contentDisposition(disposition, attachment.filename));
   headers.set('ETag', `"${attachment.sha256}"`);
-  headers.set('Cache-Control', 'private, max-age=31536000, immutable');
+  // Always revalidate with the session. A long-lived immutable cache would keep
+  // serving an attachment after logout or after the page is deleted.
+  headers.set('Cache-Control', 'private, no-cache');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   headers.set('Accept-Ranges', 'bytes');
@@ -297,16 +300,26 @@ function toAttachment(row: AttachmentRow): AttachmentRecord {
   };
 }
 
+/**
+ * Insert the metadata only if the page is still active and the upload keeps the
+ * page within its quota. The condition and the insert are one SQL statement, so
+ * concurrent uploads cannot all pass a stale pre-upload check. Returns false
+ * when the row was not inserted (trashed/missing page or over quota).
+ */
 export async function insertAttachment(
   db: D1Database,
   attachment: AttachmentRecord,
-): Promise<void> {
+): Promise<boolean> {
   await ensureSchema(db);
-  await db
+  const result = await db
     .prepare(
       `INSERT INTO attachment
        (id, page_id, object_key, filename, kind, content_type, byte_size, sha256, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM page WHERE id = ? AND deleted_at IS NULL AND purge_started_at IS NULL
+       )
+       AND (SELECT COALESCE(SUM(byte_size), 0) FROM attachment WHERE page_id = ?) + ? <= ?`,
     )
     .bind(
       attachment.id,
@@ -319,8 +332,13 @@ export async function insertAttachment(
       attachment.sha256,
       attachment.createdBy,
       attachment.createdAt,
+      attachment.pageId,
+      attachment.pageId,
+      attachment.byteSize,
+      PAGE_ATTACHMENT_QUOTA_BYTES,
     )
     .run();
+  return (result.meta.changes ?? 0) > 0;
 }
 
 export async function getAttachment(db: D1Database, id: string): Promise<AttachmentRecord | null> {

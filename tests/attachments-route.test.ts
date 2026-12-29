@@ -6,7 +6,13 @@ vi.mock('../src/server/auth', () => ({ getSessionUser: vi.fn() }));
 import { GET } from '../routes/api/attachments/[id]';
 import { POST } from '../routes/api/pages/[id]/attachments';
 import { DELETE } from '../routes/api/pages/[id]/permanent';
-import { getAttachment } from '../src/server/attachments';
+import { POST as undeletePOST } from '../routes/api/pages/[id]/undelete';
+import {
+  getAttachment,
+  insertAttachment,
+  PAGE_ATTACHMENT_QUOTA_BYTES,
+  type AttachmentRecord,
+} from '../src/server/attachments';
 import { getSessionUser } from '../src/server/auth';
 import { createPage, softDeletePage, upsertUser } from '../src/server/db';
 import { sqliteD1 } from './helpers/d1';
@@ -105,6 +111,34 @@ function permanentContext(id: string, origin?: string): CloudContext {
   } as unknown as CloudContext;
 }
 
+function undeleteContext(id: string, origin?: string): CloudContext {
+  return {
+    env: env(),
+    req: {
+      url: `http://127.0.0.1:9876/api/pages/${id}/undelete`,
+      header: (name: string) => (name === 'origin' ? origin : undefined),
+      param: (name: string) => (name === 'id' ? id : undefined),
+    },
+    json: (body: unknown, status = 200) => Response.json(body, { status }),
+  } as unknown as CloudContext;
+}
+
+function attachmentRecord(id: string, overrides: Partial<AttachmentRecord> = {}): AttachmentRecord {
+  return {
+    id,
+    pageId,
+    objectKey: `pages/${pageId}/${id}`,
+    filename: 'a.txt',
+    kind: 'text',
+    contentType: 'text/plain',
+    byteSize: 10,
+    sha256: 'abc',
+    createdBy: null,
+    createdAt: 0,
+    ...overrides,
+  };
+}
+
 async function upload(bytes: Uint8Array, filename = 'file.bin'): Promise<string> {
   const response = (await POST(
     uploadContext({ body: bytes, filename: encodeURIComponent(filename) }),
@@ -157,13 +191,13 @@ describe('GET /api/attachments/:id', () => {
     expect(((await GET(serveContext('missing'))) as Response).status).toBe(404);
   });
 
-  it('serves images inline with a private immutable cache', async () => {
+  it('serves images inline with a private no-cache validator', async () => {
     const id = await upload(PNG, 'a.png');
     const response = (await GET(serveContext(id))) as Response;
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/png');
     expect(response.headers.get('content-disposition')).toContain('inline');
-    expect(response.headers.get('cache-control')).toContain('private');
+    expect(response.headers.get('cache-control')).toBe('private, no-cache');
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(PNG);
   });
@@ -245,10 +279,72 @@ describe('DELETE /api/pages/:id/permanent', () => {
     expect(storage.objects.has(`pages/${pageId}/${id}`)).toBe(false);
   });
 
+  it('refuses restore after a partial cleanup and finishes on retry', async () => {
+    const first = await upload(PNG, 'a.png');
+    const second = await upload(PNG, 'b.png');
+    await softDeletePage(harness.db, pageId);
+    // First R2 delete succeeds, the second fails: the page is left partially
+    // cleaned up but still in the trash with a purge marker.
+    storage.state.failDeleteFrom = 2;
+
+    const failed = (await DELETE(permanentContext(pageId))) as Response;
+    expect(failed.status).toBe(503);
+    expect(storage.objects.size).toBe(1);
+
+    const restore = (await undeletePOST(undeleteContext(pageId))) as Response;
+    expect(restore.status).toBe(409);
+    expect(await restore.json()).toEqual({ error: 'PAGE_PURGE_IN_PROGRESS' });
+    expect(await getAttachment(harness.db, first)).not.toBeNull();
+    expect(await getAttachment(harness.db, second)).not.toBeNull();
+
+    storage.state.failDeleteFrom = null;
+    expect(await DELETE(permanentContext(pageId))).toEqual({ ok: true });
+    expect(storage.objects.size).toBe(0);
+    expect(await getAttachment(harness.db, first)).toBeNull();
+    expect(await getAttachment(harness.db, second)).toBeNull();
+  });
+
   it('does not delete attachments of an active page', async () => {
     const id = await upload(PNG, 'a.png');
     const response = (await DELETE(permanentContext(pageId))) as Response;
     expect(response.status).toBe(404);
     expect(storage.objects.has(`pages/${pageId}/${id}`)).toBe(true);
+  });
+
+  it('still allows a normal restore before any purge starts', async () => {
+    await upload(PNG, 'a.png');
+    await softDeletePage(harness.db, pageId);
+
+    expect(await undeletePOST(undeleteContext(pageId))).toEqual({ ok: true });
+    const restoreAgain = (await undeletePOST(undeleteContext(pageId))) as Response;
+    expect(restoreAgain.status).toBe(404);
+  });
+});
+
+describe('insertAttachment', () => {
+  it('rejects an attachment when the page query would exceed the quota', async () => {
+    expect(
+      await insertAttachment(
+        harness.db,
+        attachmentRecord('exact', { byteSize: PAGE_ATTACHMENT_QUOTA_BYTES }),
+      ),
+    ).toBe(true);
+    expect(await insertAttachment(harness.db, attachmentRecord('over', { byteSize: 1 }))).toBe(
+      false,
+    );
+    expect(await getAttachment(harness.db, 'over')).toBeNull();
+  });
+
+  it('rejects an attachment for a trashed page or a missing page', async () => {
+    await softDeletePage(harness.db, pageId);
+    expect(await insertAttachment(harness.db, attachmentRecord('trashed'))).toBe(false);
+    expect(await getAttachment(harness.db, 'trashed')).toBeNull();
+
+    expect(
+      await insertAttachment(
+        harness.db,
+        attachmentRecord('missing', { pageId: 'no-such-page', objectKey: 'pages/no-such-page/x' }),
+      ),
+    ).toBe(false);
   });
 });

@@ -135,12 +135,12 @@ INSERT OR REPLACE INTO meta (key, value) VALUES ('migration:0003_attachments', '
 - `X-Content-Type-Options: nosniff`
 - `Content-Disposition`（inline または attachment、RFC 5987 の `filename*`）
 - `ETag: "<sha256>"`
-- `Cache-Control: private, max-age=31536000, immutable`
+- `Cache-Control: private, no-cache`（毎回 ETag で再検証する。ログアウト後や削除済みの添付をブラウザキャッシュから見せない）
 - `Cross-Origin-Resource-Policy: same-origin`
 - `Content-Security-Policy: default-src 'none'`（HTML は `sandbox`、SVG は `style-src 'unsafe-inline'` と `sandbox` を追加）
 - `Accept-Ranges: bytes`
 
-`?download=1` は常に attachment、`?preview=1` は HTML / テキストを `text/plain` inline にする。
+`?download=1` は常に attachment（`?preview=1` と同時指定時も優先）、`?preview=1` は HTML / テキストを `text/plain` inline にする。
 
 ## 7. API
 
@@ -173,7 +173,8 @@ X-Zeee-Filename: %E8%A8%AD%E8%A8%88%E8%B3%87%E6%96%99.pdf
 }
 ```
 
-- R2 put 成功後に D1 insert。insert 失敗時は R2 を削除し、失敗した削除は GC に任せる
+- R2 put 成功後に D1 へ insert する。insert は「ページが有効（`deleted_at IS NULL AND purge_started_at IS NULL`）で、登録後のページ合計が上限以内」という条件付き SQL で、検査と登録を 1 文で原子的に行う。条件を満たさない場合は R2 に置いたオブジェクトを削除し、ページが無ければ `404`、容量超過なら `413` を返す
+- 失敗した R2 削除は GC に任せる
 - 監査ログ `attachment.upload`
 
 エラー: `400`（空 body・ファイル名不正）、`401`、`403`（Origin）、`404`（ページなし）、`413`（サイズ・クォータ）。
@@ -230,7 +231,7 @@ DELETE /api/attachments/:id
   - 成功ごとに `codeEditorRef.current?.insertMarkdown(...)`
   - 失敗はエラーテキストを出し、他のファイルは続行
 
-挿入位置は、アップロード完了時点のカーソル位置とする（アップロード中に移動した場合は移動先に入る）。プレースホルダー方式は将来の改善。
+挿入位置は、アップロード完了時点のカーソル位置（`selection.main.head`）とする。アップロード中に移動・選択した本文は削除せず、その位置に挿入する。アップロード中は閲覧モードへの切り替えをボタン・⌘E とも拒否し、エディタの準備ができるまでファイル選択を無効にする。
 
 ### 9.2 閲覧
 
@@ -242,13 +243,14 @@ DELETE /api/attachments/:id
 
 ## 10. ライフサイクルと GC
 
-- ゴミ箱・復元: 添付は維持
+- ゴミ箱・復元: 添付は維持する
 - 完全削除: [permanent.ts](../routes/api/pages/[id]/permanent.ts) で
-  1. 対象ページの `object_key` を列挙
-  2. R2 オブジェクトを削除
-  3. `permanentlyDeletePage`（D1 cascade）
-     R2 削除に失敗したら D1 を消さずにエラーを返す。再試行は冪等
-- GC スクリプト `scripts/attachments-gc.mjs`: R2 の `pages/` を列挙し、D1 にない 24 時間以上前のオブジェクトを削除。S3 credential が必要なため手動運用とし、[operations.md](operations.md) に手順を書く
+  1. D1 の `page.purge_started_at` を立てて「完全削除中」にする（`beginPagePurge`）。この状態では `undeletePage` は復元を拒否し、`POST /api/pages/:id/undelete` は `409 PAGE_PURGE_IN_PROGRESS` を返す
+  2. 対象ページの `object_key` を列挙
+  3. R2 オブジェクトを削除
+  4. `permanentlyDeletePage`（D1 cascade）
+     R2 削除に失敗した場合は D1 を消さずに `503` を返す。`purge_started_at` は残るためページは復元できず、同じ完全削除リクエストを再試行すると残りのオブジェクト削除と D1 削除を続行できる（削除は冪等）。途中で消えたファイルがあるページを復元させないための仕様
+- GC スクリプト `scripts/attachments-gc.mjs`: R2 の `pages/` を列挙し、D1 にない 24 時間以上前のオブジェクトを削除。S3 credential が必要なため手動運用とし、[operations.md](operations.md) に手順を書く。アップロードは R2 put の後に D1 insert するため、24 時間以内の未登録オブジェクトや完全削除中のページのものは削除しない
 - 補足: ゴミ箱に長く残るページの添付は容量を使い続ける。必要なら「ゴミ箱 N 日後に完全削除」のポリシーを別途決める
 
 ## 11. セキュリティ
@@ -295,7 +297,7 @@ DELETE /api/attachments/:id
 
 - 単体: 各形式の magic bytes、偽装拡張子、切り詰め、テキスト判定、ファイル名サニタイズ、Content-Disposition、Markdown エスケープ
 - ルート: `401` / `403` / `404` / `413` / `201`、種別ごとの配信ヘッダー、`304`、Range、`?download=1` / `?preview=1`
-- D1: ページ完全削除で行が消える、ゴミ箱・復元で残る、クォータ計算
+- D1: ページ完全削除で行が消える、ゴミ箱・復元で残る、クォータ計算、完全削除中の復元拒否、条件付き insert
 - R2: テスト用のインメモリ fake を `tests/helpers/r2.ts` に用意
 - ライフサイクル: R2 削除失敗時に D1 を消さない、再試行で収束する
 - Oracle: 添付の状態遷移（upload → trash → restore → purge）を `tests/oracles/attachment-lifecycle.oracle.test.ts` として追加するか、統合テストで足りるかをフェーズ 1 で判断する。[docs/oracles.md](oracles.md) の記録ルールに従う

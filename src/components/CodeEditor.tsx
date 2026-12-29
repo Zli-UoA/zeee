@@ -21,6 +21,7 @@ import {
   wikiCompletionTo,
 } from '../markdown/autocomplete';
 import type { LinkTarget } from '../markdown/wiki';
+import { markdownInsertion } from '../markdown/insert';
 
 type Props = {
   text: Y.Text;
@@ -30,10 +31,11 @@ type Props = {
   className?: string;
   onFiles?: (files: File[]) => void;
   handleRef?: RefObject<CodeEditorHandle | null>;
+  onReady?: (ready: boolean) => void;
 };
 
 export type CodeEditorHandle = {
-  insertMarkdown: (text: string) => void;
+  insertMarkdown: (text: string) => boolean;
 };
 
 const escapeToTabFocus: Command = (view) => {
@@ -78,6 +80,7 @@ export default function CodeEditor({
   className,
   onFiles,
   handleRef,
+  onReady,
 }: Props) {
   const { emojis, shortcodes, accounts } = useEmojis();
   const accountsRef = useRef(accounts);
@@ -88,6 +91,8 @@ export default function CodeEditor({
   emojisRef.current = emojis;
   const onFilesRef = useRef(onFiles);
   onFilesRef.current = onFiles;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const helpId = useId();
@@ -97,14 +102,10 @@ export default function CodeEditor({
     () => ({
       insertMarkdown(value: string) {
         const view = viewRef.current;
-        if (!view) return;
-        const { from, to } = view.state.selection.main;
-        view.dispatch({
-          changes: { from, to, insert: value },
-          selection: { anchor: from + value.length },
-          scrollIntoView: true,
-        });
+        if (!view) return false;
+        view.dispatch({ ...markdownInsertion(view.state, value), scrollIntoView: true });
         view.focus();
+        return true;
       },
     }),
     [handleRef],
@@ -159,7 +160,9 @@ export default function CodeEditor({
       parent: containerRef.current,
     });
     viewRef.current = view;
+    onReadyRef.current?.(true);
     return () => {
+      onReadyRef.current?.(false);
       view.destroy();
       viewRef.current = null;
     };

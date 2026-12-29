@@ -1,6 +1,7 @@
 import scaleMigration from '../../migrations/0001_scale.sql?raw';
 import pathUniquenessMigration from '../../migrations/0002_path_uniqueness.sql?raw';
 import attachmentsMigration from '../../migrations/0003_attachments.sql?raw';
+import pagePurgeMigration from '../../migrations/0004_page_purge.sql?raw';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -215,6 +216,11 @@ async function createSchema(db: D1Database): Promise<void> {
     .prepare("SELECT value FROM meta WHERE key = 'migration:0003_attachments'")
     .first();
   if (!attachmentsMigrated) await applyMigration(db, attachmentsMigration);
+
+  const purgeMigrated = await db
+    .prepare("SELECT value FROM meta WHERE key = 'migration:0004_page_purge'")
+    .first();
+  if (!purgeMigrated) await applyMigration(db, pagePurgeMigration);
 
   try {
     await db.exec(

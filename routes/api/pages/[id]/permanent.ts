@@ -1,7 +1,7 @@
 import { defineHandler } from 'void';
 import { listDeletedPageAttachmentKeys } from '../../../../src/server/attachments';
 import { getSessionUser } from '../../../../src/server/auth';
-import { permanentlyDeletePage, recordAudit } from '../../../../src/server/db';
+import { beginPagePurge, permanentlyDeletePage, recordAudit } from '../../../../src/server/db';
 import { jsonError, pathParam, sameOrigin } from '../../../../src/server/http';
 import type { Env } from '../../../../src/server/types';
 
@@ -13,8 +13,14 @@ export const DELETE = defineHandler(async (c) => {
   const env = c.env as Env;
   const pageId = pathParam(c, 'id');
 
-  // Remove R2 objects before the D1 cascade. A failure keeps the page in the
-  // trash so the same request can be retried; deletes are idempotent.
+  // Mark the page as purging before removing any bytes. Until the purge
+  // completes, restore is refused: a partially deleted page must not come back
+  // with missing attachments. A failed cleanup leaves the marker in place so
+  // repeating this request resumes from the remaining objects.
+  if (!(await beginPagePurge(env.DB, pageId))) {
+    return jsonError(c, 404, 'deleted page not found');
+  }
+
   const keys = await listDeletedPageAttachmentKeys(env.DB, pageId);
   for (const key of keys) {
     try {

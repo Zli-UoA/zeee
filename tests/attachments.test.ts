@@ -165,6 +165,7 @@ describe('attachmentHeaders', () => {
     expect(image.get('Content-Type')).toBe('image/png');
     expect(image.get('Content-Disposition')).toContain('inline');
     expect(image.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(image.get('Cache-Control')).toBe('private, no-cache');
 
     const html = attachmentHeaders({ ...attachment, kind: 'html', contentType: 'text/html' });
     expect(html.get('Content-Type')).toBe('text/plain; charset=utf-8');
@@ -179,6 +180,20 @@ describe('attachmentHeaders', () => {
 
     const download = attachmentHeaders({ ...attachment, kind: 'image' }, { download: true });
     expect(download.get('Content-Disposition')).toContain('attachment');
+  });
+
+  it('lets download=1 win over preview=1 for HTML', () => {
+    const html = attachmentHeaders(
+      { ...attachment, kind: 'html', contentType: 'text/html' },
+      { download: true, preview: true },
+    );
+    expect(html.get('Content-Disposition')).toContain('attachment');
+    const preview = attachmentHeaders(
+      { ...attachment, kind: 'html', contentType: 'text/html' },
+      { preview: true },
+    );
+    expect(preview.get('Content-Disposition')).toContain('inline');
+    expect(preview.get('Content-Type')).toBe('text/plain; charset=utf-8');
   });
 });
 

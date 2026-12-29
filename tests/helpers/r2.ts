@@ -6,7 +6,11 @@ type StoredObject = { bytes: Uint8Array; contentType?: string };
  */
 export function fakeR2() {
   const objects = new Map<string, StoredObject>();
-  const state = { failDelete: false };
+  const state: { failDelete: boolean; failDeleteFrom: number | null; deleteCalls: number } = {
+    failDelete: false,
+    failDeleteFrom: null,
+    deleteCalls: 0,
+  };
 
   const bucket = {
     async put(
@@ -45,7 +49,13 @@ export function fakeR2() {
       };
     },
     async delete(key: string) {
-      if (state.failDelete) throw new Error('R2 unavailable');
+      state.deleteCalls += 1;
+      if (
+        state.failDelete ||
+        (state.failDeleteFrom !== null && state.deleteCalls >= state.failDeleteFrom)
+      ) {
+        throw new Error('R2 unavailable');
+      }
       objects.delete(key);
     },
     async list(options?: { prefix?: string }) {
