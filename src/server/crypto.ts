@@ -22,6 +22,15 @@ export async function sha256Hex(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export async function sha256HexBytes(value: Uint8Array): Promise<string> {
+  // Copy onto a plain ArrayBuffer: SubtleCrypto does not accept views over
+  // SharedArrayBuffer, which the generic Uint8Array type allows.
+  const bytes = new Uint8Array(value.byteLength);
+  bytes.set(value);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export function uuid(): string {
   return crypto.randomUUID();
 }

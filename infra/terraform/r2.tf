@@ -49,3 +49,43 @@ resource "cloudflare_r2_bucket_lifecycle" "fleet" {
     }
   ]
 }
+
+# -----------------------------------------------------------------------------
+# 添付ファイルバケット (zeee-assets)
+# -----------------------------------------------------------------------------
+
+# Worker の R2 binding `ATTACHMENTS`（void.config.ts）が読み書きします。公開カスタム
+# ドメインや CORS は付けません。ブラウザは zeee.zli.works の認証付き API だけを
+# 通り、bucket へ直接アクセスしません。
+resource "cloudflare_r2_bucket" "assets" {
+  account_id    = var.cloudflare_account_id
+  name          = "zeee-assets"
+  location      = "APAC"
+  storage_class = "Standard"
+
+  # 添付ファイルがすべて失われるため、destroy を拒否します。
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lifecycle" "assets" {
+  account_id  = var.cloudflare_account_id
+  bucket_name = cloudflare_r2_bucket.assets.name
+
+  rules = [
+    {
+      id      = "Default Multipart Abort Rule"
+      enabled = true
+      conditions = {
+        prefix = ""
+      }
+      abort_multipart_uploads_transition = {
+        condition = {
+          max_age = 604800
+          type    = "Age"
+        }
+      }
+    }
+  ]
+}

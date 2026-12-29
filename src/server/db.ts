@@ -655,7 +655,8 @@ export async function undeletePage(db: D1Database, pageId: string): Promise<bool
     .batch([
       db
         .prepare(
-          'UPDATE page SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL',
+          `UPDATE page SET deleted_at = NULL, updated_at = ?
+           WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`,
         )
         .bind(timestamp, pageId),
       db
@@ -675,6 +676,40 @@ export async function undeletePage(db: D1Database, pageId: string): Promise<bool
     ])
     .catch(rethrowPathConflict);
   return (results[0]?.meta.changes ?? 0) > 0;
+}
+
+/**
+ * Mark a trashed page as purging before its R2 objects are removed. While the
+ * marker is set, undeletePage refuses to restore it, so a page whose files
+ * were partially deleted can never come back. Idempotent for retries.
+ */
+export async function beginPagePurge(db: D1Database, pageId: string): Promise<boolean> {
+  await ensureSchema(db);
+  const result = await db
+    .prepare(
+      `UPDATE page SET purge_started_at = ?
+       WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL`,
+    )
+    .bind(Date.now(), pageId)
+    .run();
+  if ((result.meta.changes ?? 0) > 0) return true;
+  // A retry after a partial cleanup finds the marker already set. Check the
+  // deleted row explicitly rather than relying on UPDATE changes semantics
+  // for a no-op assignment, and reject missing or active pages.
+  const row = await db
+    .prepare('SELECT 1 AS present FROM page WHERE id = ? AND deleted_at IS NOT NULL')
+    .bind(pageId)
+    .first<{ present: number }>();
+  return row !== null;
+}
+
+export async function isPagePurgeInProgress(db: D1Database, pageId: string): Promise<boolean> {
+  await ensureSchema(db);
+  const row = await db
+    .prepare('SELECT purge_started_at FROM page WHERE id = ? AND deleted_at IS NOT NULL')
+    .bind(pageId)
+    .first<{ purge_started_at: number | null }>();
+  return typeof row?.purge_started_at === 'number';
 }
 
 export async function permanentlyDeletePage(db: D1Database, pageId: string): Promise<boolean> {

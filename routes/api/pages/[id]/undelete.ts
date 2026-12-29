@@ -1,6 +1,11 @@
 import { defineHandler } from 'void';
 import { getSessionUser } from '../../../../src/server/auth';
-import { PathConflictError, recordAudit, undeletePage } from '../../../../src/server/db';
+import {
+  isPagePurgeInProgress,
+  PathConflictError,
+  recordAudit,
+  undeletePage,
+} from '../../../../src/server/db';
 import { jsonError, pathParam, sameOrigin } from '../../../../src/server/http';
 import type { Env } from '../../../../src/server/types';
 
@@ -18,7 +23,12 @@ export const POST = defineHandler(async (c) => {
     if (error instanceof PathConflictError) return jsonError(c, 409, 'PATH_CONFLICT');
     throw error;
   }
-  if (!restored) return jsonError(c, 404, 'deleted page not found');
+  if (!restored) {
+    if (await isPagePurgeInProgress(env.DB, pageId)) {
+      return jsonError(c, 409, 'PAGE_PURGE_IN_PROGRESS');
+    }
+    return jsonError(c, 404, 'deleted page not found');
+  }
   await recordAudit(env.DB, user.id, 'page.undelete', 'page', pageId);
   return { ok: true };
 });

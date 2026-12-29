@@ -10,6 +10,7 @@ Zli sharEd knowlEdgE。Zli のメンバー向けの、esa 的な Markdown ドキ
 - ページの作成・一覧・タイトル変更・削除（ソフトデリート）
 - CodeMirror 6 + Yjs + Durable Object による共同編集と在席表示
 - Markdown の閲覧 / 編集ビュー。GFM、コードハイライト、目次（TOC）
+- 画像・PDF・HTML などの添付。R2 に保存し、ログイン必須の `/api/attachments/:id` から配信する。画像（SVG 含む）・PDF・テキストは表示し、HTML と未知のバイナリはダウンロードのみ
 - `[[ページ名]]` の内部リンクとバックリンク。未作成ページはその場で作成できる
 - D1 FTS5（trigram）による検索。2 文字以下は LIKE にフォールバック
 - コマンドパレット（`⌘K` / `Ctrl+K`）で検索・最近見たページ。新規ページは専用ダイアログから作成
@@ -18,7 +19,7 @@ Zli sharEd knowlEdgE。Zli のメンバー向けの、esa 的な Markdown ドキ
 - ゴミ箱。削除済みページの復元と完全削除
 - デスクトップ / モバイルのレスポンシブなサイドバーとナビゲーション
 
-コメント、添付、通知、タグ、スペース、ページツリー、ページ単位 ACL はまだない。ログインした全員が全ページを編集できる。
+コメント、通知、タグ、スペース、ページツリー、ページ単位 ACL はまだない。ログインした全員が全ページを編集できる。
 
 ## ローカル開発
 
@@ -101,7 +102,7 @@ Browser
   ▼
 Cloudflare → Traefik → celld (Worker + PageRoom Durable Object)
                          ├─ D1: users / sessions / pages / revisions / search
-                         └─ R2: deployments / DO SQLite / D1
+                         └─ R2: deployments / DO SQLite / D1 / attachments (zeee-assets)
 ```
 
 - 本文は Yjs の `Y.Text`。メタデータ、revision、検索は D1

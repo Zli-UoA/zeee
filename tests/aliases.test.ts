@@ -32,7 +32,9 @@ function database(handler: (sql: string, args: unknown[]) => QueryResult): MockD
       async first<T>() {
         if (
           sql.includes("FROM meta WHERE key = 'migration:0001_scale'") ||
-          sql.includes("FROM meta WHERE key = 'migration:0002_path_uniqueness'")
+          sql.includes("FROM meta WHERE key = 'migration:0002_path_uniqueness'") ||
+          sql.includes("FROM meta WHERE key = 'migration:0003_attachments'") ||
+          sql.includes("FROM meta WHERE key = 'migration:0004_page_purge'")
         )
           return { value: '1' } as T;
         return (handler(sql, args).first ?? null) as T | null;

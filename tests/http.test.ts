@@ -43,7 +43,9 @@ function database(handler: (sql: string, args: unknown[]) => QueryResult): D1Dat
       async first<T>() {
         if (
           sql.includes("FROM meta WHERE key = 'migration:0001_scale'") ||
-          sql.includes("FROM meta WHERE key = 'migration:0002_path_uniqueness'")
+          sql.includes("FROM meta WHERE key = 'migration:0002_path_uniqueness'") ||
+          sql.includes("FROM meta WHERE key = 'migration:0003_attachments'") ||
+          sql.includes("FROM meta WHERE key = 'migration:0004_page_purge'")
         )
           return { value: '1' } as T;
         return (handler(sql, args).first ?? null) as T | null;
@@ -300,7 +302,7 @@ describe('undeletePage', () => {
     expect(statements).toHaveLength(3);
     const [update, clearFts, rebuildFts] = statements;
     expect(normalizeSql(update.sql)).toBe(
-      'UPDATE page SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL',
+      'UPDATE page SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL AND purge_started_at IS NULL',
     );
     expect(update.args).toEqual([expect.any(Number), 'page-1']);
 
@@ -324,7 +326,7 @@ describe('undeletePage', () => {
 
     await expect(undeletePage(db, 'missing')).resolves.toBe(false);
     expect(statements).toHaveLength(3);
-    expect(statements[0].sql).toContain('AND deleted_at IS NOT NULL');
+    expect(statements[0].sql).toContain('AND deleted_at IS NOT NULL AND purge_started_at IS NULL');
   });
 });
 

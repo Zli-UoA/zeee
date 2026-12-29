@@ -36,6 +36,12 @@ export default defineConfig({
         database_id: '7c9e6a52-5f2e-4d7a-9a1b-8f3c2d1e4b60',
       },
     ],
+    r2_buckets: [
+      {
+        binding: 'ATTACHMENTS',
+        bucket_name: 'zeee-assets',
+      },
+    ],
   },
   worker: {
     compatibility_date: '2026-02-24',

@@ -53,8 +53,11 @@ export default function TrashPage({
       const response = await fetch(`/api/pages/${page.id}/undelete`, { method: 'POST' });
       if (!response.ok) {
         if (response.status === 409) {
+          const data = (await response.json().catch(() => null)) as { error?: unknown } | null;
           setError(
-            '同じパスのページが存在するため復元できません。先に既存ページのパスを変更するか、既存ページを削除してください。',
+            data?.error === 'PAGE_PURGE_IN_PROGRESS'
+              ? 'このページは完全削除の処理中です。少し待ってから、完全削除を再試行してください。'
+              : '同じパスのページが存在するため復元できません。先に既存ページのパスを変更するか、既存ページを削除してください。',
           );
           return;
         }
