@@ -25,7 +25,7 @@ Zeee のアプリケーションは GitHub Actions で検証・デプロイす�
 デプロイの流れ:
 
 1. 対象 ref を checkout
-2. `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test`、`pnpm build:celld`
+2. `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test`、`pnpm build:celld:prod`
 3. `dist/wrangler.json` を検証（Worker 名、`PUBLIC_ORIGIN`、D1 / Durable Object binding、開発用変数と移行フラグの混入なし）
 4. R2 secrets の有無を確認
 5. celld 0.6.2 を取得して `celld deploy dist`
@@ -33,8 +33,11 @@ Zeee のアプリケーションは GitHub Actions で検証・デプロイす�
 
 ## 初回デプロイ
 
+初回を含め、GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` が必須。Zoo のサービストークンの SHA-256 を64桁の16進数で登録し、平文は渡さない。更新中だけ新旧2件を空白なしのカンマで区切る。手動の本番配備でも同名の環境変数を安全に注入し、`pnpm build:celld:prod` の成功を確認する。通常の CI は未設定を許容し、設定時は形式を検査する。
+
 1. GitHub の Environment `production` を作成する
 2. 次の secrets を登録する
+   - `ZOO_SYNC_TOKEN_SHA256`
    - `R2_ACCESS_KEY_ID`
    - `R2_SECRET_ACCESS_KEY`
 3. 必要に応じて次の variables を登録する。未設定なら workflow 内の既定値を使う
@@ -49,7 +52,7 @@ R2 secrets が未設定のままデプロイすると、deploy は skip され�
 ## 手動デプロイ
 
 - 通常は `main` の CI 成功後に自動で実行される
-- 特定の commit を出したいときは `workflow_dispatch` の `ref` に SHA を指定する
+- [ロールバック](#ロールバック)の条件を満たす commit を出したいときは `workflow_dispatch` の `ref` に SHA を指定する
 - 同じ ref の再実行が必要なときも `workflow_dispatch` を使う
 
 ## ページパス一意性 migration（0002_path_uniqueness）
@@ -113,7 +116,13 @@ API では `createPage`、`updatePageTitle`、undelete の衝突を `409` と `{
 
 ## ロールバック
 
-`workflow_dispatch` の `ref` に戻したい commit SHA を指定して再デプロイする。
+復旧先がサービス認証と `pnpm build:celld:prod` に対応していれば、`workflow_dispatch` の `ref` にその SHA を指定して再配備する。
+
+導入前の版（例 `0f8c831`）には本番用スクリプトがないため、その SHA を直接指定できない。次の手順で復旧する。
+
+1. 現行版から復旧用の変更を作る。Zoo 向けの Bearer 検証、`ZOO_SYNC_TOKEN_SHA256` の設定、本番用ビルドと設定検査を維持し、不具合のあるアプリの変更だけを戻す。認証自体に問題がある場合は Zoo 側の同期を停止し、認証を修正してから再開する。
+2. レビューと CI を通し、復旧版の SHA を指定する。通常ビルドで本番検査を省略しない。
+3. 配備後にヘルスチェックと、Zoo 向け一覧 API が正しい Bearer に 200、不正な Bearer に 401 を返すことを確認する。
 
 - D1 のスキーマや本文、Durable Object の状態は自動では戻らない
 - R2 の object versioning は前提にしていない。有効化状況は zoo2-infra 側の設定を確認し、データの巻き戻しは別途バックアップから行う

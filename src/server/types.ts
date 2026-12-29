@@ -3,7 +3,7 @@ export type Env = {
   ZEEE_DEV_AUTH?: string;
   AUTHZ_ISSUER?: string;
   AUTHZ_CLIENT_ID?: string;
-  ZOO_OAUTH_CLIENT_ID?: string;
+  ZOO_SYNC_TOKEN_SHA256?: string;
   EMOJI_SERVICE_URL?: string;
   EMOJI_ACCOUNT_PROFILE_URL?: string;
   PUBLIC_ORIGIN?: string;

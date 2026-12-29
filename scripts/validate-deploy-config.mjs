@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 // Shared by the deploy workflow so the production config guard is unit-testable.
-// Usage: node scripts/validate-deploy-config.mjs [dist/wrangler.json]
-const configPath = process.argv[2] ?? 'dist/wrangler.json';
+// Usage: node scripts/validate-deploy-config.mjs [--format-only] [dist/wrangler.json]
+const formatOnly = process.argv[2] === '--format-only';
+const configPath = process.argv[formatOnly ? 3 : 2] ?? 'dist/wrangler.json';
 
 // GitHub Actions workflow commands need message data escaped so that user-
 // controlled values cannot inject extra commands or break the log line.
@@ -18,13 +19,22 @@ const fail = (message) => {
 let config;
 try {
   config = JSON.parse(readFileSync(configPath, 'utf8'));
-} catch (error) {
-  fail(`Could not read ${configPath}: ${error instanceof Error ? error.message : String(error)}`);
+} catch {
+  fail(`Could not read ${configPath}`);
 }
 
 if (!config || typeof config !== 'object' || Array.isArray(config)) {
   fail(`${configPath} must contain a JSON object`);
 }
+
+const hashes = config.vars?.ZOO_SYNC_TOKEN_SHA256;
+if (hashes !== undefined && hashes !== '') {
+  if (typeof hashes !== 'string' || !/^[0-9a-f]{64}(,[0-9a-f]{64})?$/i.test(hashes))
+    fail('Invalid ZOO_SYNC_TOKEN_SHA256');
+} else if (!formatOnly && process.env.REQUIRE_ZOO_SYNC_TOKEN_SHA256 === '1') {
+  fail('Missing ZOO_SYNC_TOKEN_SHA256');
+}
+if (formatOnly) process.exit(0);
 
 if (config.name !== 'zeee') {
   fail(`Expected worker name "zeee", got ${JSON.stringify(config.name)}`);

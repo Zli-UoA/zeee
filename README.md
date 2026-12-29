@@ -22,13 +22,9 @@ Zli sharEd knowlEdgE。Zli のメンバー向けの、esa 的な Markdown ドキ
 
 ## Zoo のチャンネルノートと連携する
 
-Zoo と同じ AuthZ アカウントで一度 Zeee にログインする。Zoo のチャンネルの「ノート」で「Zeee から取り込む」を開き、「AuthZ で連携」から許可する。連携後は他の人が作成したページも検索できる。同期を開始したページのタイトルと本文だけをチャンネルに共有し、以後も Zeee での変更を Zoo に反映する。
+Zoo の Web・デスクトップ版で公開チャンネルの「ノート」から「Zeee から取り込む」を開く。ゲストを除く書き込み可能なメンバーは、作成者を問わず削除されていないページを検索できる。タイトルと本文が Zoo に同期され、取り込んだ人が離れても同期が続く。ノートから同期を解除すると最後の内容が残る。
 
-Zoo の「アカウント連携を解除」で本人が設定した全チャンネルの同期が止まる。取得済みの本文は Zoo に残り、再連携すると同期が再開する。個別に止める場合は Zoo のノートから同期を解除する。
-
-配備前に AuthZ で `https://zeee.zli.works/api/zoo` を API の resource として登録し、連携専用の公開クライアントの「APIへのアクセス」でこの resource を許可する。Zoo は認可要求とトークン交換で同じ `resource` を指定する。Zoo の `ZEEE_OAUTH_CLIENT_ID` と Zeee の `ZOO_OAUTH_CLIENT_ID` には同じ ID を使う。
-
-配備時は GitHub Environment `production` の変数 `ZOO_OAUTH_CLIENT_ID` に、Zoo が使う連携専用の AuthZ 公開クライアント ID を設定する。未設定の場合は連携を無効にする。`POST /api/zoo/pages` と `POST /api/zoo/page` は AuthZ の公開鍵でアクセストークンの署名を検証し、宛先 `https://zeee.zli.works/api/zoo`、クライアント ID、有効期限、スコープを確認する。発行者と subject が既存の Zeee アカウントに一致する場合に限り取得を許可する。現在は全有効ページが閲覧対象。ページ単位の閲覧制限を導入するときは両 API にも適用する。
+`POST /api/zoo/pages` と `POST /api/zoo/page` は Zoo サーバー専用。初回配備前に GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` に Zoo のトークンの SHA-256（64 桁の16進数）を登録する。平文は Zoo のみで管理する。切り替え時は新旧のハッシュを空白なしのカンマ区切りで設定し、Zoo の切り替え後に旧ハッシュを外す。ページ単位の閲覧制限を導入する際は両 API にも適用する。
 
 ## ローカル開発
 
@@ -88,12 +84,12 @@ Oracle テストの対象・再現手順・ギャップ検査は [Oracle テス�
 
 ### CD
 
-`.github/workflows/deploy.yml`。CI が `main` で成功したあと、または `workflow_dispatch` で本番へデプロイする。`workflow_dispatch` には任意の `ref` 入力を渡せる。
+`.github/workflows/deploy.yml`。CI が `main` で成功したあと、または `workflow_dispatch` で本番へデプロイする。`workflow_dispatch` には本番用ビルドとサービス認証に対応した `ref` を指定する。[旧版への復旧手順](docs/operations.md#ロールバック)も参照。
 
 - GitHub Environment `production` を使用
-- Secrets: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+- Secrets: `ZOO_SYNC_TOKEN_SHA256`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
 - Vars: `CELLD_BUCKET`, `S3_ENDPOINT`, `AWS_REGION`（未設定時は workflow 内の既定値）
-- `pnpm build:celld` の成果物を検証してから `celld deploy dist` を実行
+- `pnpm build:celld:prod` の成果物を検証してから `celld deploy dist` を実行
 - `ZEEE_MIGRATION_IMPORT` は本番に絶対に入れない（空文字（未設定も可）のみ許可。`dist/wrangler.json` の検証で弾く）
 - デプロイ後に `https://zeee.zli.works/api/health` を最大 30 回確認
 

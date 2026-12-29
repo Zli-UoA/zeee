@@ -1,4 +1,4 @@
-import { generateKeyPair, exportJWK, SignJWT } from 'jose';
+import { createHash } from 'node:crypto';
 import type { CloudContext } from 'void';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { POST as list } from '../routes/api/zoo/pages';
@@ -8,33 +8,15 @@ import { readCursor } from '../src/server/pagination';
 import { sqliteD1 } from './helpers/d1';
 
 const issuer = 'https://accounts.example.test';
-const { privateKey, publicKey } = await generateKeyPair('RS256');
-const keys = [{ ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }];
-const issue = (claims = {}, typ = 'at+jwt', kid = 'test') =>
-  new SignJWT({
-    iss: issuer,
-    aud: 'https://zeee.zli.works/api/zoo',
-    sub: 'account',
-    client_id: 'sync',
-    scope: 'openid profile offline_access',
-    exp: Math.floor(Date.now() / 1000) + 300,
-    ...claims,
-  })
-    .setIssuedAt()
-    .setProtectedHeader({ alg: 'RS256', kid, typ })
-    .sign(privateKey);
-const token = await issue();
+const token = 'a'.repeat(43);
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const hash = digest(token);
 const stores: ReturnType<typeof sqliteD1>[] = [];
 afterEach(() => {
-  vi.unstubAllGlobals();
   for (const store of stores.splice(0)) store.sqlite.close();
 });
 
-async function fixture(authority = issuer) {
-  vi.stubGlobal('fetch', async (url: string) => {
-    expect(String(url)).toBe(issuer + '/jwks');
-    return Response.json({ keys });
-  });
+async function fixture(hashes = hash) {
   const store = sqliteD1();
   stores.push(store);
   const { db } = store;
@@ -45,16 +27,18 @@ async function fixture(authority = issuer) {
     displayName: 'Alex',
   });
   const page = await createPage(db, 'Docs/Plan', user.id);
-  async function read(overrides = {}, bearer = token, enabled = true, handler = POST) {
+  async function read(overrides = {}, bearer = token, handler = POST) {
+    const setHeader = vi.fn();
     const response = await handler({
-      env: { DB: db, AUTHZ_ISSUER: authority, ZOO_OAUTH_CLIENT_ID: enabled ? 'sync' : '' },
-      header: () => {},
+      env: { DB: db, ZOO_SYNC_TOKEN_SHA256: hashes },
+      header: setHeader,
       req: {
         header: () => 'Bearer ' + bearer,
         json: async () => ({ page_id: page.id, ...overrides }),
       },
       json: (data: unknown, status = 200) => Response.json(data, { status }),
     } as unknown as CloudContext);
+    expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
     return response as Response;
   }
   return { db, page, user, read, sqlite: store.sqlite, queries: store.queries };
@@ -81,17 +65,22 @@ it('distinguishes malformed page IDs from missing pages', async () => {
   expect((await read({ page_id: crypto.randomUUID() })).status).toBe(404);
 });
 
-it('rejects forged credentials, ID tokens, wrong principals and wrong audiences', async () => {
-  const { read } = await fixture();
-  expect((await read({}, token, false)).status).toBe(503);
-  expect((await read({}, token + 'X')).status).toBe(401);
-  expect((await read({}, await issue({}, 'JWT'))).status).toBe(401);
-  for (const claims of [{ iss: 'other' }, { aud: 'other' }, { exp: 1 }]) {
-    expect((await read({}, await issue(claims))).status).toBe(401);
+it('rejects malformed configuration and credentials, and accepts either rotating token', async () => {
+  for (const invalid of ['', hash + ',', hash + ',x', ' ' + hash, [hash, hash, hash].join(',')]) {
+    expect((await (await fixture(invalid)).read()).status).toBe(503);
   }
-  for (const claims of [{ sub: 'alex' }, { client_id: 'other' }, { scope: 'profile' }]) {
-    expect((await read({}, await issue(claims))).status).toBe(403);
-  }
+  const next = 'b'.repeat(43);
+  const { read, queries } = await fixture(hash.toUpperCase() + ',' + digest(next));
+  const start = queries.length;
+  for (const value of [token, next]) expect((await read({}, value)).status).toBe(200);
+  expect(
+    queries
+      .slice(start)
+      .map((q) => q.sql)
+      .join(' '),
+  ).not.toMatch(/FROM app_user/i);
+  for (const value of ['', ' ' + token, token + ' x', token + 'X'])
+    expect((await read({}, value)).status).toBe(401);
   expect((await read({ subject: 'other' })).status).toBe(400);
 });
 
@@ -106,22 +95,15 @@ it('lists and searches other authors without exposing bodies', async () => {
   const page = await createPage(db, 'Meeting', other.id);
   await materializePage(db, page.id, 'Private content');
   for (const query of ['', 'Meeting', 'Private', 'Pr']) {
-    const res = await read({ query }, token, true, list);
+    const res = await read({ query }, token, list);
     const data = (await res.json()) as { pages: unknown[] };
     expect(data.pages).toContainEqual({ id: page.id, title: 'Meeting', author: 'Bob' });
   }
-  expect(await (await read({ query: '  ' }, token, true, list)).json()).toEqual({
+  expect(await (await read({ query: '  ' }, token, list)).json()).toEqual({
     pages: [],
     cursor: null,
   });
   expect((await read({ page_id: page.id })).status).toBe(200);
-});
-
-it.each([429, 503])('reports a JWKS HTTP %i as a temporary outage', async (status) => {
-  const authority = 'https://keys-' + status + '.example.test';
-  const { read } = await fixture(authority);
-  vi.stubGlobal('fetch', async () => new Response(null, { status }));
-  expect((await read({}, await issue({ iss: authority }))).status).toBe(503);
 });
 
 it('checks deletion in the same query that returns the author', async () => {
@@ -135,15 +117,9 @@ it('checks deletion in the same query that returns the author', async () => {
     }
     return prepare(sql);
   });
-  const result = await read({ query: 'Plan' }, token, true, list);
+  const result = await read({ query: 'Plan' }, token, list);
   expect(deleted).toBe(true);
   expect(await result.json()).toMatchObject({ pages: [] });
-});
-
-it('rejects an unknown signing key without prompting the user to reconnect', async () => {
-  const { read } = await fixture();
-  expect((await read()).status).toBe(200);
-  expect((await read({}, await issue({}, 'at+jwt', 'rotated'))).status).toBe(503);
 });
 
 it.each([
@@ -165,14 +141,14 @@ it.each([
       });
     }
     queries.length = 0;
-    const first = (await (await read({ query }, token, true, list)).json()) as {
+    const first = (await (await read({ query }, token, list)).json()) as {
       pages: { id: string }[];
       cursor: string;
     };
     expect(first.pages).toHaveLength(25);
     expect(readCursor(first.cursor, ['updated', 'fts', 'like'], query)?.kind).toBe(kind);
     const next = (await (
-      await read({ query, cursor: first.cursor }, token, true, list)
+      await read({ query, cursor: first.cursor }, token, list)
     ).json()) as typeof first;
     if (failFts) expect(attempts).toBe(1);
     expect(next.pages).toHaveLength(2);
