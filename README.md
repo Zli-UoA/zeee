@@ -24,7 +24,7 @@ Zli sharEd knowlEdgE。Zli のメンバー向けの、esa 的な Markdown ドキ
 
 Zoo の Web・デスクトップ版で公開チャンネルの「ノート」から「Zeee から取り込む」を開く。ゲストを除く書き込み可能なメンバーは、作成者を問わず削除されていないページを検索できる。タイトルと本文が Zoo に同期され、取り込んだ人が離れても同期が続く。ノートから同期を解除すると最後の内容が残る。
 
-`POST /api/zoo/pages` と `POST /api/zoo/page` は Zoo サーバー専用。初回配備前に GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` に Zoo のトークンの SHA-256（64 桁の16進数）を登録する。平文は Zoo のみで管理する。[トークン交換](docs/operations.md#zoo-同期トークンの交換)では新旧ハッシュで Zeee を再配備し、Zoo 全台の切り替え後に新ハッシュだけで再配備する。ページ単位の閲覧制限を導入する際は両 API にも適用する。
+`POST /api/zoo/pages` と `POST /api/zoo/page` は Zoo サーバー専用。初回配備前に GitHub Actions の Repository Secret `ZOO_SYNC_TOKEN_SHA256` に Zoo のトークンの SHA-256（64 桁の16進数）を登録する。平文は Zoo のみで管理する。[トークン交換](docs/operations.md#zoo-同期トークンの交換)では新旧ハッシュで Zeee を再配備し、Zoo 全台の切り替え後に新ハッシュだけで再配備する。ページ単位の閲覧制限を導入する際は両 API にも適用する。
 
 ## ローカル開発
 
@@ -87,7 +87,8 @@ Oracle テストの対象・再現手順・ギャップ検査は [Oracle テス�
 `.github/workflows/deploy.yml`。CI が `main` で成功したあと、または `workflow_dispatch` で本番へデプロイする。`workflow_dispatch` には本番用ビルドとサービス認証に対応した `ref` を指定する。[旧版への復旧手順](docs/operations.md#ロールバック)も参照。
 
 - GitHub Environment `production` を使用
-- Secrets: `ZOO_SYNC_TOKEN_SHA256`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+- Repository Secret: `ZOO_SYNC_TOKEN_SHA256`
+- Environment Secrets (`production`): `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
 - Vars: `CELLD_BUCKET`, `S3_ENDPOINT`, `AWS_REGION`（未設定時は workflow 内の既定値）
 - `pnpm build:celld:prod` の成果物を検証してから `celld deploy dist` を実行
 - `ZEEE_MIGRATION_IMPORT` は本番に絶対に入れない（空文字（未設定も可）のみ許可。`dist/wrangler.json` の検証で弾く）

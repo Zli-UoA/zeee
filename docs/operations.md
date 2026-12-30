@@ -39,15 +39,14 @@ Deploy は GitHub ホストの `ubuntu-latest` から `S3_ENDPOINT` の `CELLD_B
 
 1. Zoo の既存の個人認可と同期リンクがともに0件であることを確認する。残っていれば切り替えを止める。
 2. [zoo2-infra #283](https://github.com/Zli-UoA/zoo2-infra/pull/283) の通信許可が反映され、[Zoo #1302](https://github.com/Zli-UoA/zoo2/pull/1302) が全台に配備されていることを確認する。旧ワーカーがなく、Zoo の `ZEEE_SYNC_TOKEN` は未設定で同期が無効であることを確認する。
-3. 以下のハッシュを登録する。配備後、Zoo のプロキシ経由で `POST /api/zoo/pages` が正しい Bearer で 200、不正な Bearer で 401 になるまで Zoo の同期を有効にしない。
+3. 以下のハッシュを登録する。配備後、Zoo のプロキシ経由で `POST /api/zoo/pages` に `Content-Type: application/json` と本文 `{"query":""}` を指定し、正しい Bearer で 200、不正な Bearer で 401 になるまで Zoo の同期を有効にしない。
 
-初回を含め、GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` が必須。Zoo のサービストークン文字列を改行なしで計算した SHA-256 を64桁の16進数で登録し、平文は渡さない。更新中だけ新旧2件を空白なしのカンマで区切る。手動の本番配備でも同名の環境変数を安全に注入し、`pnpm build:celld:prod` の成功を確認する。通常の CI は未設定を許容し、設定時は形式を検査する。
+初回配備前に GitHub Actions の Repository Secret `ZOO_SYNC_TOKEN_SHA256` を設定する。Environment `production` に同名の Secret があるとそちらが優先されるため、重複登録しない。Zoo のサービストークン文字列を改行なしで計算した SHA-256 を64桁の16進数で登録し、平文は渡さない。更新中だけ新旧2件を空白なしのカンマで区切る。手動の本番配備でも同名の環境変数を安全に注入し、`pnpm build:celld:prod` の成功を確認する。通常の CI は未設定を許容し、設定時は形式を検査する。
 
 以下は Actions から稼働先に直接配備できる場合の手順。RustFS を使う場合は同期用ハッシュを登録し、管理端末から配備する。
 
 1. GitHub の Environment `production` を作成する
-2. 次の secrets を登録する
-   - `ZOO_SYNC_TOKEN_SHA256`
+2. `production` に次の Environment Secrets を登録する
    - `R2_ACCESS_KEY_ID`
    - `R2_SECRET_ACCESS_KEY`
 3. 必要に応じて次の variables を登録する。未設定なら workflow 内の既定値を使う
@@ -63,9 +62,9 @@ R2 secrets が未設定のままデプロイすると、deploy は skip され�
 
 ハッシュはビルド時に取り込まれる。Secret を変更するだけでは稼働中の Worker は更新されない。交換中は他の配備を止め、古い設定での実行中・待機中のジョブがないことを確認する。
 
-1. `production` の `ZOO_SYNC_TOKEN_SHA256` に新旧両方を登録する。手動配備の環境変数にも同じ値を設定し、Zeee を再ビルドして稼働先に再配備する。
-2. 全 Pod への反映と、Zoo のプロキシ経由で新旧どちらも一覧 API が 200 を返すことを確認してから、Zoo のトークンを切り替える。失敗時は旧値のまま止める。
-3. Zoo 全台で新トークンによる同期を確認後、Secret と手動配備の環境変数を新ハッシュだけに更新する。Zeee を再ビルド・再配備し、全 Pod への反映後に新トークンで 200、旧トークンで 401 を確認する。トークンは記録しない。
+1. Repository Secret `ZOO_SYNC_TOKEN_SHA256` に新旧両方を登録する。手動配備の環境変数にも同じ値を設定し、Zeee を再ビルドして稼働先に再配備する。
+2. 全 Pod への反映後、Zoo のプロキシ経由で `POST /api/zoo/pages` に `Content-Type: application/json` と本文 `{"query":""}` を指定し、新旧どちらのトークンでも 200 になることを確認してから、Zoo のトークンを切り替える。失敗時は旧値のまま止める。
+3. Zoo 全台で新トークンによる同期を確認後、Secret と手動配備の環境変数を新ハッシュだけに更新する。Zeee を再ビルド・再配備し、全 Pod への反映後に Zoo のプロキシ経由で `POST /api/zoo/pages` に `Content-Type: application/json` と本文 `{"query":""}` を指定し、新トークンで 200、旧トークンで 401 を確認する。トークンは記録しない。
 
 ## 手動デプロイ
 
@@ -134,7 +133,7 @@ API では `createPage`、`updatePageTitle`、undelete の衝突を `409` と `{
 
 ## ロールバック
 
-復旧前に自動配備を停止し、実行中・待機中の旧ジョブがないことを確認する。復旧後は問題の変更を取り消す修正を `main` に反映し、`production` の Secret と手動配備のハッシュを現在の有効値にそろえる。復旧版と同じ内容が次回も配備されることを確認してから自動配備を再開する。
+復旧前に自動配備を停止し、実行中・待機中の旧ジョブがないことを確認する。復旧版のビルド前に Repository Secret `ZOO_SYNC_TOKEN_SHA256` と手動配備のハッシュを現在の有効値にそろえる。復旧後は問題の変更を取り消す修正を `main` に反映する。復旧版と同じ内容が次回も配備されることを確認してから自動配備を再開する。
 
 復旧先がサービス認証と `pnpm build:celld:prod` に対応していれば、その SHA を使う。RustFS には管理端末から配備する。Actions の配備先が稼働先と一致し、`main` の修正を先に反映できた場合は、再開後に `workflow_dispatch` の `ref` に復旧版の SHA を指定できる。
 
@@ -142,7 +141,7 @@ API では `createPage`、`updatePageTitle`、undelete の衝突を `409` と `{
 
 1. 現行版から復旧用の変更を作る。Zoo 向けの Bearer 検証、`ZOO_SYNC_TOKEN_SHA256` の設定、本番用ビルドと設定検査を維持し、不具合のあるアプリの変更だけを戻す。認証自体に問題がある場合は Zoo 側の同期を停止し、認証を修正してから再開する。
 2. レビューと CI を通し、復旧版の SHA を指定する。通常ビルドで本番検査を省略しない。
-3. 配備後にヘルスチェックと、Zoo 向け一覧 API が正しい Bearer に 200、不正な Bearer に 401 を返すことを確認する。
+3. 配備後にヘルスチェックを行う。Zoo のプロキシ経由で `POST /api/zoo/pages` に `Content-Type: application/json` と本文 `{"query":""}` を指定し、正しい Bearer で 200、不正な Bearer で 401 になることを確認する。
 
 - D1 のスキーマや本文、Durable Object の状態は自動では戻らない
 - R2 の object versioning は前提にしていない。有効化状況は zoo2-infra 側の設定を確認し、データの巻き戻しは別途バックアップから行う
@@ -150,11 +149,11 @@ API では `createPage`、`updatePageTitle`、undelete の衝突を `409` と `{
 
 ## セキュリティ
 
-- secrets は GitHub Environment `production` にだけ置き、リポジトリや `.dev.vars` に書かない
+- R2 の認証情報は GitHub Environment `production` にだけ置く。Repository Secret に登録するのは Zoo の同期トークンのハッシュのみ。秘密情報は Git 管理下のファイルや `.dev.vars` に書かない
 - `.dev.vars` と `dist/` は Git 管理外
 - 本番ビルドに `ZEEE_DEV_AUTH` を入れない（deploy workflow でも検証している）
 - `ZEEE_MIGRATION_IMPORT` は本番に絶対に入れない。許可されるのは空文字（未設定も可）だけで、`1` などの値が残ると deploy の config 検証で失敗する
-- credential をローテーションしたら Environment secrets を更新し、`workflow_dispatch` で再デプロイする
+- R2 の認証情報を交換したら Environment Secrets を更新し、`workflow_dispatch` で再デプロイする
 
 ## 移行前バックアップ（workerd 移行の前提条件）
 
