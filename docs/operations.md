@@ -31,6 +31,8 @@ Zeee のアプリケーションは GitHub Actions で検証・デプロイす�
 5. celld 0.6.2 を取得して `celld deploy dist`
 6. `https://zeee.zli.works/api/health` を最大 30 回確認
 
+Deploy は GitHub ホストの `ubuntu-latest` から `S3_ENDPOINT` の `CELLD_BUCKET` へ書き込む。既定は Cloudflare R2 の `s3://zeee-fleet`。一方、[実行基盤の設定](https://github.com/Zli-UoA/zoo2-infra/blob/main/kubernetes/apps/zeee/runtime/kustomization.yaml) はクラスタ内の RustFS（`http://rustfs:9000`）を参照する。バケット名が同じでも別の保存先であり、workflow に RustFS へのトンネルはない。配備前に有効な変数と稼働中の接続先を照合する。RustFS を使う場合は [管理端末からの配備手順](https://github.com/Zli-UoA/zoo2-infra/blob/main/docs/zeee.md#workerの初回更新デプロイ) を使う。Actions の成功や公開 URL のヘルスチェックだけでは反映を判断しない。
+
 ## 初回デプロイ
 
 **初回切り替えでは [Zeee #51](https://github.com/Zli-UoA/zeee/pull/51) のマージ前に次の条件を確認する。** main の CI 成功後に Deploy が自動起動するため、旧 Zoo が残っていると個人 OAuth による要求が 401 になる。
@@ -40,6 +42,8 @@ Zeee のアプリケーションは GitHub Actions で検証・デプロイす�
 3. 以下のハッシュを登録する。配備後、Zoo のプロキシ経由で `POST /api/zoo/pages` が正しい Bearer で 200、不正な Bearer で 401 になるまで Zoo の同期を有効にしない。
 
 初回を含め、GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` が必須。Zoo のサービストークン文字列を改行なしで計算した SHA-256 を64桁の16進数で登録し、平文は渡さない。更新中だけ新旧2件を空白なしのカンマで区切る。手動の本番配備でも同名の環境変数を安全に注入し、`pnpm build:celld:prod` の成功を確認する。通常の CI は未設定を許容し、設定時は形式を検査する。
+
+以下は Actions から稼働先に直接配備できる場合の手順。RustFS を使う場合は同期用ハッシュを登録し、管理端末から配備する。
 
 1. GitHub の Environment `production` を作成する
 2. 次の secrets を登録する
@@ -54,6 +58,14 @@ Zeee のアプリケーションは GitHub Actions で検証・デプロイす�
 5. health check が通ったことを確認する
 
 R2 secrets が未設定のままデプロイすると、deploy は skip される。workflow 自体は成功扱いになり、Summary に設定手順が表示される。secrets を設定してから `workflow_dispatch` で再実行する。
+
+## Zoo 同期トークンの交換
+
+ハッシュはビルド時に取り込まれる。Secret を変更するだけでは稼働中の Worker は更新されない。交換中は他の配備を止め、古い設定での実行中・待機中のジョブがないことを確認する。
+
+1. `production` の `ZOO_SYNC_TOKEN_SHA256` に新旧両方を登録する。手動配備の環境変数にも同じ値を設定し、Zeee を再ビルドして稼働先に再配備する。
+2. 全 Pod への反映と、Zoo のプロキシ経由で新旧どちらも一覧 API が 200 を返すことを確認してから、Zoo のトークンを切り替える。失敗時は旧値のまま止める。
+3. Zoo 全台で新トークンによる同期を確認後、Secret と手動配備の環境変数を新ハッシュだけに更新する。Zeee を再ビルド・再配備し、全 Pod への反映後に新トークンで 200、旧トークンで 401 を確認する。トークンは記録しない。
 
 ## 手動デプロイ
 
@@ -122,7 +134,9 @@ API では `createPage`、`updatePageTitle`、undelete の衝突を `409` と `{
 
 ## ロールバック
 
-復旧先がサービス認証と `pnpm build:celld:prod` に対応していれば、`workflow_dispatch` の `ref` にその SHA を指定して再配備する。
+復旧前に自動配備を停止し、実行中・待機中の旧ジョブがないことを確認する。復旧後は問題の変更を取り消す修正を `main` に反映し、`production` の Secret と手動配備のハッシュを現在の有効値にそろえる。復旧版と同じ内容が次回も配備されることを確認してから自動配備を再開する。
+
+復旧先がサービス認証と `pnpm build:celld:prod` に対応していれば、その SHA を使う。RustFS には管理端末から配備する。Actions の配備先が稼働先と一致し、`main` の修正を先に反映できた場合は、再開後に `workflow_dispatch` の `ref` に復旧版の SHA を指定できる。
 
 導入前の版（例 `0f8c831`）には本番用スクリプトがないため、その SHA を直接指定できない。次の手順で復旧する。
 

@@ -24,7 +24,7 @@ Zli sharEd knowlEdgE。Zli のメンバー向けの、esa 的な Markdown ドキ
 
 Zoo の Web・デスクトップ版で公開チャンネルの「ノート」から「Zeee から取り込む」を開く。ゲストを除く書き込み可能なメンバーは、作成者を問わず削除されていないページを検索できる。タイトルと本文が Zoo に同期され、取り込んだ人が離れても同期が続く。ノートから同期を解除すると最後の内容が残る。
 
-`POST /api/zoo/pages` と `POST /api/zoo/page` は Zoo サーバー専用。初回配備前に GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` に Zoo のトークンの SHA-256（64 桁の16進数）を登録する。平文は Zoo のみで管理する。切り替え時は新旧のハッシュを空白なしのカンマ区切りで設定し、Zoo の切り替え後に旧ハッシュを外す。ページ単位の閲覧制限を導入する際は両 API にも適用する。
+`POST /api/zoo/pages` と `POST /api/zoo/page` は Zoo サーバー専用。初回配備前に GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` に Zoo のトークンの SHA-256（64 桁の16進数）を登録する。平文は Zoo のみで管理する。[トークン交換](docs/operations.md#zoo-同期トークンの交換)では新旧ハッシュで Zeee を再配備し、Zoo 全台の切り替え後に新ハッシュだけで再配備する。ページ単位の閲覧制限を導入する際は両 API にも適用する。
 
 ## ローカル開発
 
@@ -93,7 +93,7 @@ Oracle テストの対象・再現手順・ギャップ検査は [Oracle テス�
 - `ZEEE_MIGRATION_IMPORT` は本番に絶対に入れない（空文字（未設定も可）のみ許可。`dist/wrangler.json` の検証で弾く）
 - デプロイ後に `https://zeee.zli.works/api/health` を最大 30 回確認
 
-R2 の secrets が未設定の場合、deploy は失敗ではなく skip され、GitHub Actions の Summary に案内が出る。初回は Environment `production` の secrets を設定したうえで `workflow_dispatch` を実行する。
+R2 の secrets が未設定の場合、deploy は失敗ではなく skip され、GitHub Actions の Summary に案内が出る。Actions の既定の配備先は R2。RustFS への反映には [管理端末からの配備](docs/operations.md#初回デプロイ) が必要になる。
 
 本番 URL は <https://zeee.zli.works>。初回デプロイが完了して `/api/health` が通るまでは 404 になる。R2 bucket、D1、celld の StatefulSet、Traefik、Cloudflare Tunnel などのインフラは [zoo2-infra](https://github.com/Zli-UoA/zoo2-infra) 側で管理する。このリポジトリはアプリケーションとデプロイ定義だけを持つ。
 
