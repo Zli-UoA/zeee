@@ -33,7 +33,13 @@ Zeee のアプリケーションは GitHub Actions で検証・デプロイす�
 
 ## 初回デプロイ
 
-初回を含め、GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` が必須。Zoo のサービストークンの SHA-256 を64桁の16進数で登録し、平文は渡さない。更新中だけ新旧2件を空白なしのカンマで区切る。手動の本番配備でも同名の環境変数を安全に注入し、`pnpm build:celld:prod` の成功を確認する。通常の CI は未設定を許容し、設定時は形式を検査する。
+**初回切り替えでは [Zeee #51](https://github.com/Zli-UoA/zeee/pull/51) のマージ前に次の条件を確認する。** main の CI 成功後に Deploy が自動起動するため、旧 Zoo が残っていると個人 OAuth による要求が 401 になる。
+
+1. Zoo の既存の個人認可と同期リンクがともに0件であることを確認する。残っていれば切り替えを止める。
+2. [zoo2-infra #283](https://github.com/Zli-UoA/zoo2-infra/pull/283) の通信許可が反映され、[Zoo #1302](https://github.com/Zli-UoA/zoo2/pull/1302) が全台に配備されていることを確認する。旧ワーカーがなく、Zoo の `ZEEE_SYNC_TOKEN` は未設定で同期が無効であることを確認する。
+3. 以下のハッシュを登録する。配備後、Zoo のプロキシ経由で `POST /api/zoo/pages` が正しい Bearer で 200、不正な Bearer で 401 になるまで Zoo の同期を有効にしない。
+
+初回を含め、GitHub Environment `production` の Secret `ZOO_SYNC_TOKEN_SHA256` が必須。Zoo のサービストークン文字列を改行なしで計算した SHA-256 を64桁の16進数で登録し、平文は渡さない。更新中だけ新旧2件を空白なしのカンマで区切る。手動の本番配備でも同名の環境変数を安全に注入し、`pnpm build:celld:prod` の成功を確認する。通常の CI は未設定を許容し、設定時は形式を検査する。
 
 1. GitHub の Environment `production` を作成する
 2. 次の secrets を登録する

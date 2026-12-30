@@ -9,7 +9,7 @@ export async function authorizeZoo(c: CloudContext) {
   const hashes = env.ZOO_SYNC_TOKEN_SHA256;
   if (typeof hashes !== 'string' || !/^[0-9a-f]{64}(,[0-9a-f]{64})?$/i.test(hashes))
     return jsonError(c, 503, 'sync unavailable');
-  const bearer = /^Bearer (\S+)$/.exec(c.req.header('authorization') ?? '');
+  const bearer = /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '');
   if (!bearer) return jsonError(c, 401, 'invalid credentials');
   const bytes = new TextEncoder().encode(bearer[1]);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));

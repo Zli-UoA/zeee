@@ -27,13 +27,13 @@ async function fixture(hashes = hash) {
     displayName: 'Alex',
   });
   const page = await createPage(db, 'Docs/Plan', user.id);
-  async function read(overrides = {}, bearer = token, handler = POST) {
+  async function read(overrides = {}, bearer = token, handler = POST, scheme = 'Bearer') {
     const setHeader = vi.fn();
     const response = await handler({
       env: { DB: db, ZOO_SYNC_TOKEN_SHA256: hashes },
       header: setHeader,
       req: {
-        header: () => 'Bearer ' + bearer,
+        header: () => scheme + ' ' + bearer,
         json: async () => ({ page_id: page.id, ...overrides }),
       },
       json: (data: unknown, status = 200) => Response.json(data, { status }),
@@ -43,6 +43,12 @@ async function fixture(hashes = hash) {
   }
   return { db, page, user, read, sqlite: store.sqlite, queries: store.queries };
 }
+
+it('matches the scheme case-insensitively but preserves token case', async () => {
+  const { read } = await fixture();
+  expect((await read({}, token, POST, 'bearer')).status).toBe(200);
+  expect((await read({}, token.toUpperCase(), POST, 'bEaReR')).status).toBe(401);
+});
 
 it('returns only the selected active page and reflects subsequent edits', async () => {
   const { db, page, read } = await fixture();
