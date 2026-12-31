@@ -23,12 +23,23 @@ const baseConfig = {
 
 type ValidationResult = { status: number | null; stdout: string; stderr: string };
 
-function runValidation(setup: (dir: string, file: string) => void): ValidationResult {
+function runValidation(
+  setup: (dir: string, file: string) => void,
+  formatOnly = false,
+  required = false,
+): ValidationResult {
   const dir = mkdtempSync(join(tmpdir(), 'zeee-deploy-config-'));
   try {
     const file = join(dir, 'wrangler.json');
     setup(dir, file);
-    const result = spawnSync(process.execPath, [script, file], { encoding: 'utf8' });
+    const result = spawnSync(
+      process.execPath,
+      [script, ...(formatOnly ? ['--format-only'] : []), file],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, REQUIRE_ZOO_SYNC_TOKEN_SHA256: required ? '1' : '' },
+      },
+    );
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -37,12 +48,16 @@ function runValidation(setup: (dir: string, file: string) => void): ValidationRe
 
 function validate(
   config: Record<string, unknown>,
-  options: { devVars?: boolean } = {},
+  options: { devVars?: boolean; formatOnly?: boolean; required?: boolean } = {},
 ): ValidationResult {
-  return runValidation((dir, file) => {
-    writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
-    if (options.devVars) writeFileSync(join(dir, '.dev.vars'), 'ZEEE_DEV_AUTH=1\n');
-  });
+  return runValidation(
+    (dir, file) => {
+      writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+      if (options.devVars) writeFileSync(join(dir, '.dev.vars'), 'ZEEE_DEV_AUTH=1\n');
+    },
+    options.formatOnly,
+    options.required,
+  );
 }
 
 describe('validate-deploy-config', () => {
@@ -199,4 +214,21 @@ describe('validate-deploy-config', () => {
     expect(missingRoom.status).toBe(1);
     expect(missingRoom.stderr).toContain('PAGE_ROOM');
   });
+});
+
+it('allows local builds but requires well-formed hashes for production', () => {
+  const hash = 'a'.repeat(64);
+  const config = (value: unknown) => ({
+    ...baseConfig,
+    vars: { ...baseConfig.vars, ZOO_SYNC_TOKEN_SHA256: value },
+  });
+  expect(validate({}, { formatOnly: true, devVars: true }).status).toBe(0);
+  for (const value of [undefined, ''])
+    expect(validate(config(value), { required: true }).status).toBe(1);
+  for (const value of [hash, hash + ',' + hash])
+    expect(validate(config(value), { required: true }).status).toBe(0);
+  for (const value of [null, hash + ',', ' ' + hash, hash + ',x', [hash, hash, hash].join(',')]) {
+    for (const formatOnly of [true, false])
+      expect(validate(config(value), { formatOnly }).status).toBe(1);
+  }
 });

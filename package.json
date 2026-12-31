@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
-    "build:celld": "VOID_CLOUDFLARE_DEPLOY_BUILD=1 CELLD_BUILD=1 NODE_ENV=production vp build",
+    "build:celld": "VOID_CLOUDFLARE_DEPLOY_BUILD=1 CELLD_BUILD=1 NODE_ENV=production vp build && node scripts/validate-deploy-config.mjs --format-only dist/wrangler.json",
+    "build:celld:prod": "pnpm build:celld && REQUIRE_ZOO_SYNC_TOKEN_SHA256=1 node scripts/validate-deploy-config.mjs dist/wrangler.json",
     "watch:celld": "VOID_CLOUDFLARE_DEPLOY_BUILD=1 CELLD_BUILD=1 NODE_ENV=production vp build --watch",
     "dev:celld": "pnpm build:celld && concurrently -k -n vite,celld -c blue,green \"pnpm watch:celld\" \"CELLD_ESBUILD=./node_modules/.bin/esbuild celld dev dist\"",
     "check": "vp check && tsc --noEmit",
